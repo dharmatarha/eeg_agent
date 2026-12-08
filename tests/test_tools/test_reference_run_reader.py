@@ -79,3 +79,32 @@ def test_read_reference_run_file_resolves_name(mock_exists, mock_resolve):
     result = json.loads(result_str)
     assert result["reference_thread_id"] == "run_20260715_resolved"
     assert result["content"] == file_content
+
+
+def test_read_reference_run_file_blocks_symlink_escape(tmp_path):
+    project_root = os.path.abspath(os.path.join(os.path.dirname(__file__), "..", ".."))
+    output_dir = os.path.realpath(os.path.join(project_root, "output"))
+    outside_dir = tmp_path / "outside_run"
+    outside_dir.mkdir()
+    (outside_dir / "analysis_pipeline.py").write_text("# secret")
+
+    symlink_name = f"tmp_symlink_escape_{os.getpid()}"
+    symlink_run_dir = os.path.join(output_dir, symlink_name)
+    created_output_dir = not os.path.exists(output_dir)
+    if created_output_dir:
+        os.makedirs(output_dir, exist_ok=True)
+    os.symlink(outside_dir, symlink_run_dir)
+    try:
+        with patch("src.tools.reference_run_reader.resolve_run_id", return_value=symlink_name):
+            result_str = read_reference_run_file.invoke({
+                "filename": "analysis_pipeline.py",
+                "reference_thread_id": symlink_name,
+            })
+        result = json.loads(result_str)
+        assert "error" in result
+        assert "Access denied" in result["error"]
+    finally:
+        if os.path.islink(symlink_run_dir):
+            os.unlink(symlink_run_dir)
+        if created_output_dir and os.path.isdir(output_dir) and not os.listdir(output_dir):
+            os.rmdir(output_dir)

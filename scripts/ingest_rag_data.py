@@ -14,6 +14,11 @@ import argparse
 import logging
 import hashlib
 import time
+
+_PROJECT_ROOT = os.path.abspath(os.path.join(os.path.dirname(__file__), ".."))
+if _PROJECT_ROOT not in sys.path:
+    sys.path.insert(0, _PROJECT_ROOT)
+
 from dotenv import load_dotenv
 from pypdf import PdfReader
 from langchain_core.documents import Document
@@ -589,12 +594,13 @@ def main():
             os.makedirs(d)
             logger.info("Created directory %s.", d)
         
-    logger.info("Initializing LLM and Embedding Models...")
-    llm = get_llm(agent_type="text")
+    logger.info("Initializing Embedding Model...")
     embeddings = get_embeddings()
     
     # 1. Scientific Papers (Layout Chunking + Summaries)
     if args.category in ["all", "articles"]:
+        logger.info("Initializing LLM for article summarization...")
+        llm = get_llm(agent_type="text")
         ingest_scientific_papers(articles_dir, db_dir, embeddings, llm, force=args.force)
     
     # 2. Books (Recursive Chunking)

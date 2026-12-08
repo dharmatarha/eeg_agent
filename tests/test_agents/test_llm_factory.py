@@ -49,6 +49,12 @@ def test_get_embeddings_gemini(monkeypatch):
     assert isinstance(embeddings, GoogleGenerativeAIEmbeddings)
 
 
+def test_get_embeddings_unsupported_provider_raises(monkeypatch):
+    monkeypatch.setenv("EMBEDDING_PROVIDER", "bogus_provider")
+    with pytest.raises(ValueError, match="Unsupported embedding_provider"):
+        get_embeddings()
+
+
 def test_get_llm_openrouter_qwen4_and_minimax(monkeypatch):
     monkeypatch.setenv("LLM_PROVIDER", "openrouter")
     monkeypatch.setenv("OPENROUTER_API_KEY", "or_key_123")

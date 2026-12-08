@@ -29,11 +29,15 @@ def read_reference_run_file(filename: str, reference_thread_id: str) -> str:
     except Exception as e:
         logger.debug("Could not resolve reference run identifier '%s': %s", reference_thread_id, e)
 
-    output_dir = os.path.abspath(os.path.join(project_root, "output"))
-    file_path = os.path.abspath(os.path.join(output_dir, resolved_id, filename))
+    output_dir = os.path.realpath(os.path.abspath(os.path.join(project_root, "output")))
+    file_path = os.path.realpath(os.path.abspath(os.path.join(output_dir, resolved_id, filename)))
     
-    # Security check: ensure path is within the output directory
-    if os.path.commonpath([output_dir, file_path]) != output_dir:
+    # Security check: ensure resolved path stays strictly inside the output directory
+    try:
+        contained = os.path.commonpath([output_dir, file_path]) == output_dir and file_path != output_dir
+    except ValueError:
+        contained = False
+    if not contained:
         return json.dumps({"error": "Access denied: Path is outside the output directory."})
         
     if not os.path.exists(file_path):

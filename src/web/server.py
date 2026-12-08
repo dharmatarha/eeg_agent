@@ -35,6 +35,7 @@ from pydantic import BaseModel, Field
 from src.graph.workflow import build_workflow, close_default_checkpointer
 from src.tools.metadata_extractor import metadata_extractor
 from src.utils.logging_config import setup_logging
+from src.utils.path_resolver import to_container_data_path
 from src.web.finalize import (
     finalize_run,
     generate_run_summary,
@@ -279,23 +280,28 @@ class AgentProgressCallbackHandler(BaseCallbackHandler):
                 active_run["phase"] = RunPhase.EXECUTING
 
 # ---------------------------------------------------------------------------
-# Paths
-# ---------------------------------------------------------------------------
-
-PROJECT_ROOT = os.path.abspath(os.path.join(os.path.dirname(__file__), "..", ".."))
-DATA_DIR = os.environ.get("EEG_DATA_DIR") or os.path.join(PROJECT_ROOT, "data")
-DATA_DIR = os.path.abspath(DATA_DIR)
-OUTPUT_DIR = os.path.join(PROJECT_ROOT, "output")
-DB_PATH = os.path.join(PROJECT_ROOT, "logs", "checkpoints.sqlite")
-
-# ---------------------------------------------------------------------------
-# Initialization
+# Initialization & Paths
 # ---------------------------------------------------------------------------
 
 load_dotenv(override=True)
 setup_logging()
 
 logger = logging.getLogger("eeg_agent.web")
+
+PROJECT_ROOT = os.path.abspath(os.path.join(os.path.dirname(__file__), "..", ".."))
+_DEFAULT_DATA_DIR = os.path.abspath(os.path.join(PROJECT_ROOT, "data"))
+_INITIAL_DATA_DIR = os.path.abspath(os.environ.get("EEG_DATA_DIR") or _DEFAULT_DATA_DIR)
+DATA_DIR = _INITIAL_DATA_DIR
+OUTPUT_DIR = os.path.join(PROJECT_ROOT, "output")
+DB_PATH = os.path.join(PROJECT_ROOT, "logs", "checkpoints.sqlite")
+
+
+def _get_data_dir() -> str:
+    """Return the active data directory, honoring runtime EEG_DATA_DIR updates or test patches."""
+    if DATA_DIR != _INITIAL_DATA_DIR:
+        return os.path.abspath(DATA_DIR)
+    env_dir = os.environ.get("EEG_DATA_DIR")
+    return os.path.abspath(env_dir) if env_dir else _DEFAULT_DATA_DIR
 
 @asynccontextmanager
 async def lifespan(app: FastAPI):
@@ -458,10 +464,10 @@ def _build_file_tree(base_path: str, rel_prefix: str = "") -> list[dict]:
 
 
 def _resolve_safe_data_path(rel_path: str) -> str:
-    """Resolve a data path relative to DATA_DIR, blocking traversal and symlink escapes."""
+    """Resolve a data path relative to data directory, blocking traversal and symlink escapes."""
     if not rel_path or os.path.isabs(rel_path):
         raise HTTPException(status_code=400, detail="Data path escapes the data directory.")
-    real_data_dir = os.path.realpath(os.path.abspath(DATA_DIR))
+    real_data_dir = os.path.realpath(_get_data_dir())
     real_target = os.path.realpath(os.path.abspath(os.path.join(real_data_dir, rel_path)))
     try:
         contained = os.path.commonpath([real_data_dir, real_target]) == real_data_dir
@@ -613,9 +619,10 @@ def _extract_metadata(data_path: str, container_data_path: str) -> tuple[str, bo
 @app.get("/api/data/browse")
 async def browse_data():
     """Return a recursive directory tree of the data/ directory."""
-    os.makedirs(DATA_DIR, exist_ok=True)
-    tree = _build_file_tree(DATA_DIR)
-    return JSONResponse(content={"data_dir": DATA_DIR, "tree": tree})
+    data_dir = _get_data_dir()
+    os.makedirs(data_dir, exist_ok=True)
+    tree = _build_file_tree(data_dir)
+    return JSONResponse(content={"data_dir": data_dir, "tree": tree})
 
 
 @app.get("/api/config/auth")
@@ -1088,8 +1095,7 @@ async def create_run(req: CreateRunRequest):
         )
 
     # Container-side path mapping (for Docker sandbox)
-    rel_inside_data = os.path.relpath(data_path, os.path.realpath(os.path.abspath(DATA_DIR)))
-    container_data_path = "/mnt/data" if rel_inside_data == "." else f"/mnt/data/{rel_inside_data}"
+    container_data_path = to_container_data_path(data_path, data_dir=_get_data_dir())
 
     # Fast check BIDS status instantly
     is_bids = _detect_is_bids(data_path)
@@ -1267,9 +1273,26 @@ async def get_run_state(run_id: str):
             plots = []
             artifacts = memory.get("artifacts", {})
             plot_paths = artifacts.get("plots", [])
+            real_run_dir = os.path.realpath(os.path.abspath(run_dir))
+            real_output_dir = os.path.realpath(os.path.abspath(OUTPUT_DIR))
             for p in plot_paths:
-                full_p = os.path.join(PROJECT_ROOT, p)
-                if os.path.exists(full_p):
+                if not isinstance(p, str) or not p.strip() or os.path.isabs(p):
+                    logger.warning("Skipping disallowed fallback plot path in %s: %r", resolved_id, p)
+                    continue
+                norm_p = p.replace("\\", "/")
+                if norm_p.startswith("output/"):
+                    candidate = os.path.join(real_output_dir, norm_p[len("output/"):])
+                else:
+                    candidate = os.path.join(real_run_dir, norm_p)
+                full_p = os.path.realpath(os.path.abspath(candidate))
+                try:
+                    in_run_dir = os.path.commonpath([real_run_dir, full_p]) == real_run_dir and full_p != real_run_dir
+                except ValueError:
+                    in_run_dir = False
+                if not in_run_dir:
+                    logger.warning("Blocked out-of-bounds fallback plot path in %s: %s", resolved_id, p)
+                    continue
+                if os.path.isfile(full_p):
                     try:
                         with open(full_p, "rb") as f_img:
                             plots.append(base64.b64encode(f_img.read()).decode("utf-8"))

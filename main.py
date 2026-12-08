@@ -9,6 +9,7 @@ from src.graph.workflow import build_workflow, close_default_checkpointer
 from src.tools.metadata_extractor import metadata_extractor
 from src.utils.logging_config import setup_logging
 from src.utils.llm_output import parse_critic_verdict
+from src.utils.path_resolver import to_container_data_path
 from src.web.db import init_db, insert_run, prune_intermediate_checkpoints, resolve_run_id
 
 logger = logging.getLogger("eeg_agent.main")
@@ -93,8 +94,7 @@ def main():
         sys.exit(1)
 
     # We must pass the container-side path to the Planner so it writes correct code
-    rel_inside_data = os.path.relpath(data_path, real_data_dir)
-    container_data_path = "/mnt/data" if rel_inside_data == "." else f"/mnt/data/{rel_inside_data}"
+    container_data_path = to_container_data_path(data_path, data_dir=real_data_dir)
         
     directive = input("Enter high-level analysis directive (or path to a text/md file): ").strip()
     expanded_path = os.path.abspath(os.path.expanduser(directive))

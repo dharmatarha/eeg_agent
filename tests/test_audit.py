@@ -63,3 +63,44 @@ def test_sqlite_saver_workflow(tmp_path):
     app = build_workflow(checkpointer=saver)
     assert app is not None
     assert os.path.exists(str(db_file))
+
+
+def test_inspect_run_cli_with_empty_pythonpath(tmp_path):
+    import subprocess
+    import sys
+
+    db_file = tmp_path / "inspect_cli.sqlite"
+    conn = sqlite3.connect(str(db_file))
+    try:
+        saver = SqliteSaver(conn)
+        app = build_workflow(checkpointer=saver)
+        thread_id = "run_20261208_120000_cli"
+        app.update_state(
+            {"configurable": {"thread_id": thread_id}},
+            {
+                "user_directive": "CLI inspect test",
+                "data_path": "/mnt/data/sample.fif",
+                "retry_count": 1,
+                "error_count": 0,
+                "executed_code_blocks": [
+                    {"code": "print('retry ok')", "logs": "retry ok", "error": False, "iteration": 2}
+                ],
+            },
+        )
+    finally:
+        conn.close()
+
+    project_root = os.path.abspath(os.path.join(os.path.dirname(__file__), ".."))
+    script_path = os.path.join(project_root, "scripts", "inspect_run.py")
+    env = dict(os.environ, PYTHONPATH="")
+    proc = subprocess.run(
+        [sys.executable, script_path, "-t", thread_id, "-d", str(db_file), "-c"],
+        cwd=str(tmp_path),
+        env=env,
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    assert proc.returncode == 0, proc.stderr
+    assert "[Iteration 2]" in proc.stdout
+    assert "Retry Count: 1" in proc.stdout

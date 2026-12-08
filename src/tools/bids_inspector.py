@@ -15,7 +15,7 @@ def bids_inspector(bids_root: str) -> str:
     detected tasks, and metadata (channels, sampling frequency, annotations) from a representative subject.
     """
     logger.info("Starting BIDS inspection for root: %s", bids_root)
-    from src.utils.path_resolver import get_data_dir, resolve_host_path
+    from src.utils.path_resolver import get_data_dir, resolve_host_path, to_container_data_path
     try:
         resolved_bids_root = resolve_host_path(bids_root)
     except ValueError as e:
@@ -92,12 +92,11 @@ def bids_inspector(bids_root: str) -> str:
         rep_file = eeg_files[0]
         data_dir = get_data_dir()
         try:
-            rel_rep = os.path.relpath(os.path.realpath(os.path.abspath(rep_file)), data_dir)
-            container_rep_file = "/mnt/data" if rel_rep == "." else f"/mnt/data/{rel_rep}"
+            container_rep_file = to_container_data_path(rep_file, data_dir=data_dir)
         except ValueError:
-            container_rep_file = os.path.normpath(
-                os.path.join(bids_root, os.path.relpath(rep_file, resolved_bids_root))
-            )
+            rel_from_root = os.path.relpath(rep_file, resolved_bids_root).replace("\\", "/").replace(os.sep, "/")
+            clean_root = bids_root.rstrip("/")
+            container_rep_file = clean_root if rel_from_root == "." else f"{clean_root}/{rel_from_root}"
 
         logger.info("Reading representative metadata from: %s", rep_file)
         raw = None

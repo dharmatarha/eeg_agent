@@ -13,16 +13,30 @@ def get_data_dir() -> str:
     return os.path.realpath(base)
 
 
+def to_container_data_path(host_path: str, data_dir: str | None = None) -> str:
+    """
+    Convert a host-side path inside `data_dir` (defaulting to `get_data_dir()`)
+    to a POSIX `/mnt/data/...` path for the Linux Docker sandbox.
+    """
+    base_dir = os.path.realpath(os.path.abspath(data_dir)) if data_dir else get_data_dir()
+    real_target = os.path.realpath(os.path.abspath(host_path))
+    rel = os.path.relpath(real_target, base_dir)
+    if rel == ".":
+        return "/mnt/data"
+    posix_rel = rel.replace("\\", "/").replace(os.sep, "/")
+    return f"/mnt/data/{posix_rel}"
+
+
 def resolve_host_path(path: str) -> str:
     """
     Resolve a container (/mnt/data/...), host, or relative path to the host-side
     data directory and verify it stays strictly inside `get_data_dir()`.
 
     Raises:
-        ValueError: If the resolved path escapes the allowed data directory.
+        ValueError: If the path is empty or escapes the allowed data directory.
     """
-    if not path:
-        return path
+    if not path or not isinstance(path, str) or not path.strip():
+        raise ValueError("Access denied: path must be a non-empty string.")
 
     data_dir = get_data_dir()
 

@@ -54,11 +54,25 @@ export function RunHistory({ refreshKey = 0 }: RunHistoryProps) {
     try {
       await deleteRun(confirmDeleteRun.run_id, adminKey || undefined);
       const deletedId = confirmDeleteRun.run_id;
+      const deletedName = confirmDeleteRun.name;
       setConfirmDeleteRun(null);
       setAdminKey("");
       fetchRuns(query);
-      if (pathname === `/run/${deletedId}`) {
-        router.push("/");
+      if (pathname?.startsWith("/run/")) {
+        const rawSlug = pathname.slice("/run/".length).split("/")[0];
+        let currentSlug = rawSlug;
+        try {
+          currentSlug = decodeURIComponent(rawSlug);
+        } catch {
+          // leave rawSlug as fallback
+        }
+        const matchesId = currentSlug === deletedId;
+        const matchesName =
+          Boolean(deletedName) &&
+          currentSlug.toLowerCase() === deletedName!.toLowerCase();
+        if (matchesId || matchesName) {
+          router.push("/");
+        }
       }
     } catch (e) {
       setDeleteError(e instanceof Error ? e.message : "Failed to delete run");
@@ -223,13 +237,24 @@ export function RunHistory({ refreshKey = 0 }: RunHistoryProps) {
                     className="flex-1 min-w-0 px-3 py-2 text-sm"
                   >
                     <div className="flex items-center gap-2 pr-5">
-                      <span className="text-xs shrink-0">
+                      <span
+                        className="text-xs shrink-0"
+                        title={
+                          run.status === "failed"
+                            ? "Failed"
+                            : run.is_approved === true
+                              ? "Completed & approved"
+                              : run.is_approved === false
+                                ? "Completed (not approved by QA)"
+                                : "In progress"
+                        }
+                      >
                         {run.status === "failed"
                           ? "❌"
                           : run.is_approved === true
                             ? "✅"
                             : run.is_approved === false
-                              ? "❌"
+                              ? "⚠️"
                               : "⏳"}
                       </span>
                       <span className="text-slate-300 font-medium text-xs truncate group-hover:text-indigo-300 transition-colors">

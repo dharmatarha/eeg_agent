@@ -58,12 +58,12 @@ Functional & Logic Bugs
 - [x] (2) Include `iteration` and `error` status on `executed_code_blocks` in the Critic prompt (`src/agents/critic.py`): currently formatted sequentially as `Code Block {idx + 1}` without iteration/error markers, making it unclear which blocks came from failed earlier retries vs. the current attempt.
 - [x] (3) Fix state hydration for failed, cancelled, and rejected runs without `run_memory.json` (`src/web/server.py` `get_run_state`, `ui/src/providers/eeg-runtime.tsx`): `get_run_state` currently returns `interrupted: True` unconditionally when `run_memory.json` is absent (without reading saved checkpoint state), causing user-rejected, cancelled, and exception-failed runs to render the OOM/crash interruption banner on refresh.
 - [x] (4) Decouple HITL plan approval from Critic QA verdict in `AgentState` / UI hydration (`src/graph/state.py`, `ui/src/providers/eeg-runtime.tsx`): refreshing during an Executor retry after Critic rejection (`is_approved=False`) causes `eeg-runtime.tsx` to re-render the plan card as `hitl_required` with Approve/Reject buttons and omit `"✅ Plan approved"`.
-- [ ] (5) Fix sidebar route-matching on delete and unapproved-run status icon (`ui/src/components/run-history.tsx`):
+- [x] (5) Fix sidebar route-matching on delete and unapproved-run status icon (`ui/src/components/run-history.tsx`):
   - Redirect away when deleting while viewing `/run/<custom-name>` (currently only checks `pathname === '/run/${deletedId}'`).
   - Distinguish completed QA-unapproved runs (`status === "completed"` and `is_approved === false`) from crashed/failed runs instead of showing the same `❌` icon.
 
 Security & Path Containment
-- [ ] (1) Tighten secondary path containment and path resolution (`src/tools/reference_run_reader.py`, `src/web/server.py`, `src/utils/path_resolver.py`, `main.py`, `src/tools/bids_inspector.py`):
+- [x] (1) Tighten secondary path containment and path resolution (`src/tools/reference_run_reader.py`, `src/web/server.py`, `src/utils/path_resolver.py`, `main.py`, `src/tools/bids_inspector.py`):
   - Use `os.path.realpath` (not `os.path.abspath`) in `reference_run_reader.py` before `commonpath` checks.
   - Validate `artifacts.plots` fallback paths loaded from `run_memory.json` in `get_run_state` (`src/web/server.py`) with `realpath` + `commonpath` containment against `OUTPUT_DIR` / `run_dir`.
   - Raise `ValueError` in `resolve_host_path("")` (`src/utils/path_resolver.py`) instead of returning `""`.
@@ -74,19 +74,19 @@ Reliability, Resource Leaks & CLI/Scripts
   - Add explicit `timeout=` arguments to `urllib.request.urlopen(req)` calls.
   - Read `GATEWAY_URL`, `WS_GATEWAY_URL`, and `TOKEN` dynamically via `config.get_val(...)` instead of binding at module import time.
   - Wrap WebSocket `send`/`recv`/`close` in `try...finally:` so errors before line 214 never leak open sockets.
-- [ ] (2) Fix `scripts/inspect_run.py`:
+- [x] (2) Fix `scripts/inspect_run.py`:
   - Add repo root to `sys.path` so `python scripts/inspect_run.py` works without editable install.
   - Close the SQLite connection reliably across all `sys.exit(...)` and normal return paths.
   - Display `iteration` / `retry_count` metadata on `executed_code_blocks`.
-- [ ] (3) Fix `scripts/ingest_rag_data.py` & `src/agents/llm_factory.py`:
+- [x] (3) Fix `scripts/ingest_rag_data.py` & `src/agents/llm_factory.py`:
   - Add repo root to `sys.path` in `ingest_rag_data.py`, and only initialize `get_llm(...)` when `--category` is `all` or `articles` so `--category books` / `api` runs without a chat API key.
   - Validate `embedding_provider` in `get_embeddings()` (`src/agents/llm_factory.py`) and raise a clear `ValueError` for unsupported values instead of silently falling back to `vllm`.
 
 Docker, Packaging & Docs
-- [ ] (1) Add `.dockerignore` files at repo root and `ui/` so `docker compose build` excludes `logs/`, `output/`, `data/`, `chroma_data/`, `.venv/`, `ui/node_modules/`, and `ui/.next/`.
+- [x] (1) Add `.dockerignore` files at repo root and `ui/` so `docker compose build` excludes `logs/`, `output/`, `data/`, `chroma_data/`, `.venv/`, `ui/node_modules/`, and `ui/.next/`.
 - [x] (2) Reconcile `chromadb` service vs. local FS access (`docker/docker-compose.yml`, `src/tools/rag_search.py`, `scripts/ingest_rag_data.py`): either connect over HTTP to the `chromadb` container or remove the unused `chromadb` service to avoid concurrent SQLite/file contention on `./chroma_data`.
-- [ ] (3) Forward remaining provider/model env vars (`GEMINI_MODEL`, `VLLM_API_BASE`, `VLLM_MODEL`, `VLM_MODEL`, `OPENAI_COMPAT_API_BASE`, `OPENROUTER_API_BASE`, and `<ROLE>_LLM_*` overrides) in `docker/docker-compose.yml` for the `backend` service.
-- [ ] (4) Add `httpx` to `requirements-dev.txt` (matching `pyproject.toml`) so `pip install -r requirements-dev.txt && pytest` runs FastAPI `TestClient` tests cleanly, and update `README.md` (line 275) to match PNG plot output.
+- [x] (3) Forward remaining provider/model env vars (`GEMINI_MODEL`, `VLLM_API_BASE`, `VLLM_MODEL`, `VLM_MODEL`, `OPENAI_COMPAT_API_BASE`, `OPENROUTER_API_BASE`, and `<ROLE>_LLM_*` overrides) in `docker/docker-compose.yml` for the `backend` service.
+- [x] (4) Add `httpx` to `requirements-dev.txt` (matching `pyproject.toml`) so `pip install -r requirements-dev.txt && pytest` runs FastAPI `TestClient` tests cleanly, and update `README.md` (line 275) to match PNG plot output.
 
 Deprecations, Unused Wiring & Workspace State
 - [ ] (1) Migrate `src/agents/planner.py` and `src/agents/executor.py` from deprecated `langgraph.prebuilt.create_react_agent` to `langchain.agents.create_agent` (or pin/update `tests/test_agents/test_agents.py` accordingly).

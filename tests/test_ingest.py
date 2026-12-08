@@ -131,3 +131,22 @@ def test_ingest_scientific_papers_docling_fallback(mock_pdf_fallback, mock_confi
     assert len(added_docs) > 0
     assert added_docs[0].metadata["global_summary"] == "Fallback Summary."
     assert added_docs[0].metadata["source_type"] == "Scientific Paper"
+
+
+def test_ingest_main_skips_llm_for_books_and_api(monkeypatch, tmp_path):
+    from scripts import ingest_rag_data
+
+    monkeypatch.setenv("OPENAI_API_KEY", "")
+    fake_script = tmp_path / "scripts" / "ingest_rag_data.py"
+    fake_script.parent.mkdir()
+    fake_script.write_text("# stub")
+
+    with patch("scripts.ingest_rag_data.__file__", str(fake_script)), \
+         patch("scripts.ingest_rag_data.get_llm") as mock_llm, \
+         patch("scripts.ingest_rag_data.get_embeddings", return_value=MagicMock()), \
+         patch("scripts.ingest_rag_data.ingest_api_docs") as mock_api, \
+         patch.object(sys, "argv", ["ingest_rag_data.py", "--category", "api"]):
+        ingest_rag_data.main()
+
+    mock_llm.assert_not_called()
+    mock_api.assert_called_once()

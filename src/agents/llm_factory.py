@@ -231,10 +231,15 @@ def get_embeddings():
             model_kwargs=model_kwargs,
             encode_kwargs=encode_kwargs,
         )
-    else:
+    elif embedding_provider == "vllm":
         from langchain_openai import OpenAIEmbeddings
         return OpenAIEmbeddings(
             base_url=config.get_val("vllm_api_base", "VLLM_API_BASE"),
             api_key=config.get_val("vllm_api_key", "VLLM_API_KEY"),
             model=model_name,
+        )
+    else:
+        raise ValueError(
+            f"Unsupported embedding_provider '{embedding_provider}'. "
+            "Supported providers: gemini, local, vllm."
         )

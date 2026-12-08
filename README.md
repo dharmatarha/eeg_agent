@@ -271,7 +271,7 @@ Each completed run persists the following files inside `output/{thread_id}/`:
 * `analysis_pipeline.py`: A compiled MNE-Python script containing the successful code blocks.
 * `final_report.md`: Reader-first Markdown report starting with the Executive Summary, Methods/Results & Quality Assurance, and Visual Artifacts, followed after `<!-- AUDIT_APPENDIX_START -->` by the Detailed Audit & Provenance appendix (directive, metadata, plan, RAG queries, and code execution trace).
 * `run_memory.json`: Structured run metadata containing optional `name`, auto-generated `summary`, parameters, and results.
-* Generated Figures: Matplotlib plots saved as PNG/JPEG files.
+* Generated Figures: Matplotlib plots saved as PNG files (`plot_*.png`).
 
 ---
 

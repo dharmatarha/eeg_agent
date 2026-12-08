@@ -641,6 +641,58 @@ class TestRunState:
             assert r_int["plan_rejected"] is False
             assert r_int["cancelled"] is False
 
+    def test_get_run_state_fallback_blocks_disallowed_plot_paths(self, client, output_dir, tmp_path):
+        """Fallback plot loading from run_memory.json ignores traversal, absolute, and symlink escapes."""
+        import base64
+
+        run_id = "run_20260701_120000_abc12345"
+        run_dir = output_dir / run_id
+
+        outside_secret = tmp_path / "secret_plot.png"
+        outside_secret.write_bytes(b"SECRET_PNG_BYTES")
+        symlink_plot = run_dir / "escape_link.png"
+        os.symlink(outside_secret, symlink_plot)
+
+        (run_dir / "run_memory.json").write_text(
+            json.dumps({
+                "thread_id": run_id,
+                "timestamp": "2026-07-01T12:00:00",
+                "user_directive": "Analyze auditory ERPs",
+                "is_approved": True,
+                "artifacts": {
+                    "plots": [
+                        f"output/{run_id}/plot_1.png",
+                        str(outside_secret),
+                        f"output/{run_id}/../../{outside_secret.name}",
+                        f"output/{run_id}/escape_link.png",
+                    ]
+                },
+            })
+        )
+
+        mock_graph = MagicMock()
+        mock_state = MagicMock()
+        mock_state.values = {}
+        mock_graph.get_state.return_value = mock_state
+
+        with patch("src.web.server.build_workflow", return_value=mock_graph):
+            resp = client.get(f"/api/runs/{run_id}/state")
+            assert resp.status_code == 200
+            data = resp.json()
+            plots = data["state"]["generated_plots"]
+            assert len(plots) == 1
+            assert base64.b64decode(plots[0]) == b"\x89PNG fake plot data"
+
+    def test_get_data_dir_reads_env_dynamically(self, monkeypatch, tmp_path):
+        """_get_data_dir reads runtime EEG_DATA_DIR updates when DATA_DIR isn't patched."""
+        import src.web.server as server
+
+        custom_dir = tmp_path / "dynamic_data"
+        custom_dir.mkdir()
+        monkeypatch.setattr(server, "DATA_DIR", server._INITIAL_DATA_DIR)
+        monkeypatch.setenv("EEG_DATA_DIR", str(custom_dir))
+        assert server._get_data_dir() == os.path.abspath(str(custom_dir))
+
 
 class TestBackgroundExecution:
     """Tests to verify the background run_execution_loop and WebSocket state management."""

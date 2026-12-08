@@ -1,12 +1,24 @@
 import os
 from unittest.mock import patch
 import pytest
-from src.utils.path_resolver import resolve_host_path
+from src.utils.path_resolver import resolve_host_path, to_container_data_path
 
 
 def test_resolve_host_path_empty_or_none():
-    assert resolve_host_path("") == ""
-    assert resolve_host_path(None) is None
+    for bad_path in ("", "   ", None):
+        with pytest.raises(ValueError, match="non-empty"):
+            resolve_host_path(bad_path)
+
+
+def test_to_container_data_path_normalizes_separators(tmp_path):
+    data_dir = tmp_path / "data"
+    nested = data_dir / "ds004408" / "sub-01"
+    nested.mkdir(parents=True)
+    target = nested / "eeg.fif"
+    target.write_bytes(b"test")
+
+    assert to_container_data_path(str(data_dir), data_dir=str(data_dir)) == "/mnt/data"
+    assert to_container_data_path(str(target), data_dir=str(data_dir)) == "/mnt/data/ds004408/sub-01/eeg.fif"
 
 
 def test_resolve_host_path_blocks_paths_outside_data_dir():
