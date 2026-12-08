@@ -8,33 +8,7 @@ This repository implements a multi-agent AI system designed to automate processi
 
 The system consists of three agents cooperating via a shared, persistent state and orchestrated as containerized services:
 
-```mermaid
-graph TD
-    subgraph "Host Machine / Client Browser"
-        Browser["EEG-ADK Analysis Studio<br/>(React / Next.js Client on Port 3000)"]
-        HostData["Raw Data Directory<br/>(./data)"]
-        HostOut["Outputs Directory<br/>(./output)"]
-        HostLogs["State Database / Checkpoints<br/>(./logs)"]
-        HostChroma["Chroma DB & Docstore<br/>(./chroma_data)"]
-    end
-
-    subgraph "Containerized Services (Docker Compose Network)"
-        Frontend["frontend Container<br/>(Node 20 / Next.js Server)"]
-        Backend["backend Container<br/>(Python 3.12 / FastAPI Server)"]
-        Sandbox["sandbox Container<br/>(Python 3.12 CPU / Optional GPU Jupyter Gateway)"]
-    end
-
-    Browser -->|HTTP / WebSockets| Frontend
-    Browser -->|REST API / WebSockets on Port 8000| Backend
-    Backend -->|REST / WebSocket on Port 8888| Sandbox
-
-    HostData -->|Mounted read-only| Backend
-    HostData -->|Mounted read-only| Sandbox
-    HostOut -->|Mounted read-write| Backend
-    HostOut -->|Mounted read-write| Sandbox
-    HostLogs -->|Mounted read-write| Backend
-    HostChroma -->|Mounted read-write| Backend
-```
+![Architecture Overview](docs/images/architecture_overview.png)
 
 ### 1. Agents
 * **Planner:** Parses user directives and Phase 0 pre-extracted `raw_metadata` to generate an MNE-Python processing plan. It utilizes the **Dataset Explorer**, **Metadata Extractor**, or **BIDS Inspector** (all strictly confined within `DATA_DIR`) to extract dataset info, channels, and triggers, and references the **Scientific RAG** tool to look up processing parameters from neuroimaging papers and textbooks.
@@ -55,33 +29,7 @@ graph TD
 
 The system uses ChromaDB alongside a local filesystem key-value store to lookup parameters and API usage:
 
-```mermaid
-graph TD
-    subgraph Ingestion Pipelines
-        A[Scientific Papers PDF] -->|Docling / Fallback PyPDF| B[HybridChunker / TextSplitter]
-        B --> C[LLM Summarization full text]
-        C -->|Inject Summary Metadata| D[(Chroma: neuroimage_methods)]
-        
-        E[Textbooks PDF] -->|Docling / Fallback PyPDF| F[HybridChunker / TextSplitter]
-        F -->|Inject Book Title Metadata| D
-        
-        G[MNE-Python API Docs TXT/MD] -->|TextLoader| H[Parent Splitter 2000]
-        H -->|Local KV Storage| I[(Persistent Docstore)]
-        H -->|Child Splitter 400| J[(Chroma: neuroimage_api)]
-    end
-
-    subgraph Retrieval Flow
-        K[Planner Query] -->|scientific_rag tool| L{Target Filter}
-        L -->|methods / both| M[Similarity Search k=5]
-        M --> D
-        D -->|Return Excerpts + Summaries| N[Combined Text Payload]
-        
-        L -->|api / both| O[Child Vector Match]
-        O --> J
-        J -->|Parent Document Resolution| I
-        I -->|Return Top 3 Full Parents| N
-    end
-```
+![RAG Database Architecture](docs/images/rag_architecture.png)
 
 #### 1. Scientific Papers (`rag_docs/articles/`)
 * **Purpose:** Supplies experimental design details (frequencies, epoch offsets, ICA details).

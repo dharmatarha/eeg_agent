@@ -1,0 +1,171 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1360 865" width="1360" height="865">
+
+  <defs>
+    <filter id="cardShadow" x="-8%" y="-8%" width="116%" height="122%">
+      <feGaussianBlur in="SourceAlpha" stdDeviation="2.4" result="blur"/>
+      <feOffset in="blur" dx="0" dy="2" result="offsetBlur"/>
+      <feComponentTransfer in="offsetBlur" result="shadow">
+        <feFuncA type="linear" slope="0.07"/>
+      </feComponentTransfer>
+      <feMerge>
+        <feMergeNode in="shadow"/>
+        <feMergeNode in="SourceGraphic"/>
+      </feMerge>
+    </filter>
+    <marker id="arrowSlate" viewBox="0 0 10 10" refX="8.5" refY="5" markerWidth="6.5" markerHeight="6.5" orient="auto-start-reverse">
+      <path d="M 1 1.5 L 8.5 5 L 1 8.5 z" fill="#475569"/>
+    </marker>
+    <marker id="arrowBlue" viewBox="0 0 10 10" refX="8.5" refY="5" markerWidth="6.5" markerHeight="6.5" orient="auto-start-reverse">
+      <path d="M 1 1.5 L 8.5 5 L 1 8.5 z" fill="#2563EB"/>
+    </marker>
+    <marker id="arrowIndigo" viewBox="0 0 10 10" refX="8.5" refY="5" markerWidth="6.5" markerHeight="6.5" orient="auto-start-reverse">
+      <path d="M 1 1.5 L 8.5 5 L 1 8.5 z" fill="#4F46E5"/>
+    </marker>
+    <marker id="arrowTeal" viewBox="0 0 10 10" refX="8.5" refY="5" markerWidth="6.5" markerHeight="6.5" orient="auto-start-reverse">
+      <path d="M 1 1.5 L 8.5 5 L 1 8.5 z" fill="#0D9488"/>
+    </marker>
+    <marker id="arrowAmber" viewBox="0 0 10 10" refX="8.5" refY="5" markerWidth="6.5" markerHeight="6.5" orient="auto-start-reverse">
+      <path d="M 1 1.5 L 8.5 5 L 1 8.5 z" fill="#D97706"/>
+    </marker>
+    <style>
+      .sans { font-family: Lato, 'DejaVu Sans', 'Liberation Sans', sans-serif; }
+      .mono { font-family: 'DejaVu Sans Mono', 'Liberation Mono', monospace; }
+    </style>
+  </defs>
+
+<rect x="0" y="0" width="1360" height="865" fill="#FFFFFF"/>
+<rect x="36" y="24" width="1288" height="122" rx="14" fill="#F8FAFC" stroke="#CBD5E1" stroke-width="1.5"/>
+<text x="60" y="49" class="sans" font-size="11.5" font-weight="800" letter-spacing="1.1" fill="#64748B">CLIENT INTERFACES (HOST / BROWSER)</text>
+<g filter="url(#cardShadow)">
+<rect x="60" y="60" width="820" height="72" rx="10" fill="#FFFFFF" stroke="#93C5FD" stroke-width="1.5"/>
+<path d="M 70 60 H 870 Q 880 60 880 70 V 66.5 H 60 V 70 Q 60 60 70 60 Z" fill="#2563EB"/>
+</g>
+<text x="84" y="92" class="sans" font-size="15.5" font-weight="800" fill="#0F172A">EEG-ADK Analysis Studio (Web Browser)</text>
+<g><rect x="684.0" y="76.0" width="176.0" height="22.0" rx="11.0" fill="#EFF6FF" stroke="#BFDBFE" stroke-width="1.2"/><text x="772.0" y="90.8" text-anchor="middle" class="mono" font-size="11" font-weight="700" fill="#1D4ED8">http://localhost:3000</text></g>
+<text x="84" y="116" class="sans" font-size="12.3" font-weight="500" fill="#475569">React / Next.js Client  ·  Dataset &amp; Reference Picker  ·  HITL Plan Review Cards  ·  Live Plots &amp; Audit Report</text>
+<g filter="url(#cardShadow)">
+<rect x="916" y="60" width="384" height="72" rx="10" fill="#FFFFFF" stroke="#CBD5E1" stroke-width="1.5"/>
+<path d="M 926 60 H 1290 Q 1300 60 1300 70 V 66.5 H 916 V 70 Q 916 60 926 60 Z" fill="#64748B"/>
+</g>
+<text x="940" y="92" class="sans" font-size="15" font-weight="800" fill="#0F172A">Terminal CLI Runner</text>
+<g><rect x="1176.0" y="76.0" width="104.0" height="22.0" rx="11.0" fill="#F1F5F9" stroke="#CBD5E1" stroke-width="1.2"/><text x="1228.0" y="90.9" text-anchor="middle" class="mono" font-size="11.2" font-weight="700" fill="#334155">eeg-agent</text></g>
+<text x="940" y="116" class="sans" font-size="12.3" font-weight="500" fill="#475569">Interactive shell HITL workflow (local workstation)</text>
+<rect x="36" y="210" width="1288" height="352" rx="14" fill="#F8FAFC" stroke="#94A3B8" stroke-width="1.6" stroke-dasharray="7,5"/>
+<text x="1300" y="236" text-anchor="end" class="sans" font-size="11.5" font-weight="800" letter-spacing="1.1" fill="#475569">CONTAINERIZED SERVICES  ·  DOCKER COMPOSE NETWORK</text>
+<g filter="url(#cardShadow)">
+<rect x="60" y="252" width="280" height="290" rx="10" fill="#FFFFFF" stroke="#93C5FD" stroke-width="1.5"/>
+<path d="M 70 252 H 330 Q 340 252 340 262 V 258.5 H 60 V 262 Q 60 252 70 252 Z" fill="#2563EB"/>
+</g>
+<text x="80" y="284" class="mono" font-size="15.5" font-weight="700" fill="#0F172A">frontend</text>
+<g><rect x="197.0" y="268.0" width="126.0" height="22.0" rx="11.0" fill="#EFF6FF" stroke="#BFDBFE" stroke-width="1.2"/><text x="260.0" y="282.8" text-anchor="middle" class="mono" font-size="10.8" font-weight="700" fill="#1D4ED8">Node 20 · :3000</text></g>
+<text x="80" y="306" class="sans" font-size="12.5" font-weight="600" fill="#475569">Next.js App Server (ui/)</text>
+<line x1="80" y1="318" x2="320" y2="318" stroke="#E2E8F0" stroke-width="1"/>
+<rect x="78" y="332" width="244" height="41" rx="7" fill="#F8FAFC" stroke="#E2E8F0" stroke-width="1"/><text x="90" y="349" class="sans" font-size="12" font-weight="700" fill="#1E293B">assistant-ui Workspace</text><text x="90" y="365" class="sans" font-size="11" font-weight="400" fill="#64748B">Chat, Planning, Code &amp; Plots tabs</text>
+<rect x="78" y="381" width="244" height="41" rx="7" fill="#F8FAFC" stroke="#E2E8F0" stroke-width="1"/><text x="90" y="398" class="sans" font-size="12" font-weight="700" fill="#1E293B">Session &amp; Run Sidebar</text><text x="90" y="414" class="sans" font-size="11" font-weight="400" fill="#64748B">Searchable active &amp; past runs</text>
+<rect x="78" y="430" width="244" height="41" rx="7" fill="#F8FAFC" stroke="#E2E8F0" stroke-width="1"/><text x="90" y="447" class="sans" font-size="12" font-weight="700" fill="#1E293B">HITL Plan Review UI</text><text x="90" y="463" class="sans" font-size="11" font-weight="400" fill="#64748B">Approve, Revise, or Reject plans</text>
+<rect x="78" y="479" width="244" height="41" rx="7" fill="#F8FAFC" stroke="#E2E8F0" stroke-width="1"/><text x="90" y="496" class="sans" font-size="12" font-weight="700" fill="#1E293B">Reader-First Reports</text><text x="90" y="512" class="sans" font-size="11" font-weight="400" fill="#64748B">Summary + collapsible provenance</text>
+<g filter="url(#cardShadow)">
+<rect x="370" y="252" width="524" height="290" rx="10" fill="#FFFFFF" stroke="#A5B4FC" stroke-width="1.5"/>
+<path d="M 380 252 H 884 Q 894 252 894 262 V 258.5 H 370 V 262 Q 370 252 380 252 Z" fill="#4F46E5"/>
+</g>
+<text x="392" y="284" class="mono" font-size="15.5" font-weight="700" fill="#0F172A">backend</text>
+<g><rect x="668.0" y="268.0" width="206.0" height="22.0" rx="11.0" fill="#EEF2FF" stroke="#C7D2FE" stroke-width="1.2"/><text x="771.0" y="282.8" text-anchor="middle" class="mono" font-size="10.8" font-weight="700" fill="#4338CA">Python 3.12 · FastAPI :8000</text></g>
+<text x="392" y="306" class="sans" font-size="12.5" font-weight="600" fill="#475569">REST &amp; WebSocket Bridge  ·  SQLite Checkpointer  ·  RAG Engine</text>
+<rect x="388" y="322" width="488" height="204" rx="9" fill="#F5F3FF" stroke="#DDD6FE" stroke-width="1.3"/>
+<text x="404" y="343" class="sans" font-size="11" font-weight="800" letter-spacing="0.9" fill="#5B21B6">LANGGRAPH STATE-MACHINE ORCHESTRATION</text>
+<g><rect x="731.0" y="329.0" width="134.0" height="20.0" rx="10.0" fill="#FFFFFF" stroke="#C4B5FD" stroke-width="1.2"/><text x="798.0" y="342.7" text-anchor="middle" class="sans" font-size="10.5" font-weight="700" fill="#6D28D9">HITL Pause / Resume</text></g>
+<g>
+<rect x="402" y="356" width="132" height="122" rx="8" fill="#FFFFFF" stroke="#CBD5E1" stroke-width="1.5"/>
+<path d="M 410 356 H 526 Q 534 356 534 364 V 362.5 H 402 V 364 Q 402 356 410 356 Z" fill="#4F46E5"/>
+</g>
+<text x="468" y="382" text-anchor="middle" class="sans" font-size="13" font-weight="800" fill="#0F172A">1. Planner</text>
+<line x1="414" y1="392" x2="522" y2="392" stroke="#E2E8F0" stroke-width="1"/>
+<text x="468" y="412" text-anchor="middle" class="sans" font-size="11.2" font-weight="500" fill="#475569">Metadata / BIDS</text>
+<text x="468" y="433" text-anchor="middle" class="sans" font-size="11.2" font-weight="500" fill="#475569">Explorer &amp; RAG</text>
+<text x="468" y="454" text-anchor="middle" class="sans" font-size="11.2" font-weight="500" fill="#475569">Analysis Plan</text>
+<g>
+<rect x="566" y="356" width="132" height="122" rx="8" fill="#FFFFFF" stroke="#CBD5E1" stroke-width="1.5"/>
+<path d="M 574 356 H 690 Q 698 356 698 364 V 362.5 H 566 V 364 Q 566 356 574 356 Z" fill="#0D9488"/>
+</g>
+<text x="632" y="382" text-anchor="middle" class="sans" font-size="13" font-weight="800" fill="#0F172A">2. Executor</text>
+<line x1="578" y1="392" x2="686" y2="392" stroke="#E2E8F0" stroke-width="1"/>
+<text x="632" y="412" text-anchor="middle" class="sans" font-size="11.2" font-weight="500" fill="#475569">MNE-Python Code</text>
+<text x="632" y="433" text-anchor="middle" class="sans" font-size="11.2" font-weight="500" fill="#475569">preload=False</text>
+<text x="632" y="454" text-anchor="middle" class="sans" font-size="11.2" font-weight="500" fill="#475569">Self-Debug Loop</text>
+<g>
+<rect x="730" y="356" width="132" height="122" rx="8" fill="#FFFFFF" stroke="#CBD5E1" stroke-width="1.5"/>
+<path d="M 738 356 H 854 Q 862 356 862 364 V 362.5 H 730 V 364 Q 730 356 738 356 Z" fill="#D97706"/>
+</g>
+<text x="796" y="382" text-anchor="middle" class="sans" font-size="13" font-weight="800" fill="#0F172A">3. Critic</text>
+<line x1="742" y1="392" x2="850" y2="392" stroke="#E2E8F0" stroke-width="1"/>
+<text x="796" y="412" text-anchor="middle" class="sans" font-size="11.2" font-weight="500" fill="#475569">Multimodal VLM</text>
+<text x="796" y="433" text-anchor="middle" class="sans" font-size="11.2" font-weight="500" fill="#475569">Plot &amp; Code Audit</text>
+<text x="796" y="454" text-anchor="middle" class="sans" font-size="11.2" font-weight="500" fill="#475569">Final Report</text>
+<path d="M 534.0 417.0 L 562.0 417.0" fill="none" stroke="#4F46E5" stroke-width="1.8" marker-end="url(#arrowIndigo)"/>
+<path d="M 698.0 404.0 L 726.0 404.0" fill="none" stroke="#0D9488" stroke-width="1.8" marker-end="url(#arrowTeal)"/>
+<path d="M 730.0 432.0 L 702.0 432.0" fill="none" stroke="#D97706" stroke-width="1.8" marker-end="url(#arrowAmber)"/>
+<text x="632" y="505" text-anchor="middle" class="sans" font-size="11" font-weight="600" fill="#5B21B6">Approve Plan  →  Execute in Sandbox  →  Critic QA (Retry or Synthesize Report)</text>
+<g filter="url(#cardShadow)">
+<rect x="1036" y="252" width="264" height="290" rx="10" fill="#FFFFFF" stroke="#99F6E4" stroke-width="1.5"/>
+<path d="M 1046 252 H 1290 Q 1300 252 1300 262 V 258.5 H 1036 V 262 Q 1036 252 1046 252 Z" fill="#0D9488"/>
+</g>
+<text x="1056" y="284" class="mono" font-size="15.5" font-weight="700" fill="#0F172A">sandbox</text>
+<g><rect x="1177.0" y="268.0" width="102.0" height="22.0" rx="11.0" fill="#F0FDFA" stroke="#99F6E4" stroke-width="1.2"/><text x="1228.0" y="282.8" text-anchor="middle" class="mono" font-size="10.8" font-weight="700" fill="#0F766E">Port :8888</text></g>
+<text x="1056" y="306" class="sans" font-size="12.5" font-weight="600" fill="#475569">Python 3.12  ·  CPU / Optional GPU</text>
+<line x1="1056" y1="318" x2="1282" y2="318" stroke="#E2E8F0" stroke-width="1"/>
+<rect x="1052" y="332" width="232" height="41" rx="7" fill="#F8FAFC" stroke="#E2E8F0" stroke-width="1"/><text x="1064" y="349" class="sans" font-size="12" font-weight="700" fill="#1E293B">Jupyter Kernel Gateway</text><text x="1064" y="365" class="sans" font-size="11" font-weight="400" fill="#64748B">Persistent stateful Python kernel</text>
+<rect x="1052" y="381" width="232" height="41" rx="7" fill="#F8FAFC" stroke="#E2E8F0" stroke-width="1"/><text x="1064" y="398" class="sans" font-size="12" font-weight="700" fill="#1E293B">Neuroimaging Stack</text><text x="1064" y="414" class="sans" font-size="11" font-weight="400" fill="#64748B">MNE, mne-bids, scipy, sklearn</text>
+<rect x="1052" y="430" width="232" height="41" rx="7" fill="#F8FAFC" stroke="#E2E8F0" stroke-width="1"/><text x="1064" y="447" class="sans" font-size="12" font-weight="700" fill="#1E293B">Headless Rendering</text><text x="1064" y="463" class="sans" font-size="11" font-weight="400" fill="#64748B">MPLBACKEND=Agg Base64 plots</text>
+<rect x="1052" y="479" width="232" height="41" rx="7" fill="#F8FAFC" stroke="#E2E8F0" stroke-width="1"/><text x="1064" y="496" class="sans" font-size="12" font-weight="700" fill="#1E293B">Resource Isolation</text><text x="1064" y="512" class="sans" font-size="11" font-weight="400" fill="#64748B">24 GB RAM · 300s timeout · fsaverage</text>
+<rect x="36" y="638" width="1288" height="202" rx="14" fill="#F8FAFC" stroke="#CBD5E1" stroke-width="1.5"/>
+<text x="60" y="663" class="sans" font-size="11.5" font-weight="800" letter-spacing="1.1" fill="#64748B">HOST MACHINE FILESYSTEM  ·  BIND-MOUNTED VOLUMES</text>
+<rect x="60" y="678" width="554" height="144" rx="10" fill="#FFFFFF" stroke="#CBD5E1" stroke-width="1.3"/>
+<text x="80" y="701" class="sans" font-size="12" font-weight="700" fill="#334155">Backend Persistence &amp; RAG Knowledge Mounts</text>
+<g>
+<rect x="78" y="714" width="250" height="92" rx="8" fill="#FFFFFF" stroke="#C7D2FE" stroke-width="1.5"/>
+<path d="M 86 714 H 320 Q 328 714 328 722 V 720.5 H 78 V 722 Q 78 714 86 714 Z" fill="#4F46E5"/>
+</g>
+<text x="94" y="741" class="mono" font-size="13.5" font-weight="700" fill="#0F172A">./logs</text>
+<g><rect x="266.0" y="726.0" width="44.0" height="20.0" rx="10.0" fill="#EEF2FF" stroke="#C7D2FE" stroke-width="1.2"/><text x="288.0" y="739.7" text-anchor="middle" class="mono" font-size="10.5" font-weight="700" fill="#4338CA">rw</text></g>
+<text x="94" y="763" class="sans" font-size="12" font-weight="700" fill="#334155">State DB &amp; Checkpoints</text>
+<text x="94" y="783" class="mono" font-size="10.8" font-weight="400" fill="#64748B">checkpoints.sqlite · runs_index</text>
+<g>
+<rect x="344" y="714" width="252" height="92" rx="8" fill="#FFFFFF" stroke="#C7D2FE" stroke-width="1.5"/>
+<path d="M 352 714 H 588 Q 596 714 596 722 V 720.5 H 344 V 722 Q 344 714 352 714 Z" fill="#4F46E5"/>
+</g>
+<text x="360" y="741" class="mono" font-size="13.5" font-weight="700" fill="#0F172A">./chroma_data</text>
+<g><rect x="534.0" y="726.0" width="44.0" height="20.0" rx="10.0" fill="#EEF2FF" stroke="#C7D2FE" stroke-width="1.2"/><text x="556.0" y="739.7" text-anchor="middle" class="mono" font-size="10.5" font-weight="700" fill="#4338CA">rw</text></g>
+<text x="360" y="763" class="sans" font-size="12" font-weight="700" fill="#334155">ChromaDB &amp; Docstore</text>
+<text x="360" y="783" class="sans" font-size="11.2" font-weight="400" fill="#64748B">Vector collections + parent KV docs</text>
+<rect x="642" y="678" width="658" height="144" rx="10" fill="#FFFFFF" stroke="#CBD5E1" stroke-width="1.3"/>
+<text x="662" y="701" class="sans" font-size="12" font-weight="700" fill="#334155">Shared Workspace Volumes (Mounted in both backend &amp; sandbox)</text>
+<g>
+<rect x="662" y="714" width="298" height="92" rx="8" fill="#FFFFFF" stroke="#FDE68A" stroke-width="1.5"/>
+<path d="M 670 714 H 952 Q 960 714 960 722 V 720.5 H 662 V 722 Q 662 714 670 714 Z" fill="#D97706"/>
+</g>
+<text x="678" y="741" class="mono" font-size="13.5" font-weight="700" fill="#0F172A">./data</text>
+<g><rect x="834.0" y="726.0" width="112.0" height="20.0" rx="10.0" fill="#FFFBEB" stroke="#FCD34D" stroke-width="1.2"/><text x="890.0" y="739.7" text-anchor="middle" class="mono" font-size="10.5" font-weight="700" fill="#B45309">ro (read-only)</text></g>
+<text x="678" y="763" class="sans" font-size="12" font-weight="700" fill="#334155">Raw EEG &amp; BIDS Datasets</text>
+<text x="678" y="783" class="sans" font-size="11.2" font-weight="400" fill="#64748B">.fif, .edf, .bdf, .set, .vhdr &amp; sub-* folders</text>
+<g>
+<rect x="982" y="714" width="298" height="92" rx="8" fill="#FFFFFF" stroke="#99F6E4" stroke-width="1.5"/>
+<path d="M 990 714 H 1272 Q 1280 714 1280 722 V 720.5 H 982 V 722 Q 982 714 990 714 Z" fill="#0D9488"/>
+</g>
+<text x="998" y="741" class="mono" font-size="13.5" font-weight="700" fill="#0F172A">./output</text>
+<g><rect x="1150.0" y="726.0" width="116.0" height="20.0" rx="10.0" fill="#F0FDFA" stroke="#99F6E4" stroke-width="1.2"/><text x="1208.0" y="739.7" text-anchor="middle" class="mono" font-size="10.5" font-weight="700" fill="#0F766E">rw (read-write)</text></g>
+<text x="998" y="763" class="sans" font-size="12" font-weight="700" fill="#334155">Run Outputs &amp; Artifacts</text>
+<text x="998" y="783" class="mono" font-size="10.8" font-weight="400" fill="#64748B">final_report.md · pipeline.py · plot_*.png</text>
+<path d="M 200.0 136.0 L 200.0 248.0" fill="none" stroke="#2563EB" stroke-width="2" marker-start="url(#arrowBlue)" marker-end="url(#arrowBlue)"/>
+<g><rect x="102.0" y="166.5" width="196.0" height="23.0" rx="11.5" fill="#FFFFFF" stroke="#93C5FD" stroke-width="1.2"/><text x="200.0" y="182.0" text-anchor="middle" class="sans" font-size="11.5" font-weight="700" fill="#1D4ED8">HTTP / WebSockets (:3000)</text></g>
+<path d="M 632.0 136.0 L 632.0 248.0" fill="none" stroke="#4F46E5" stroke-width="2" marker-start="url(#arrowIndigo)" marker-end="url(#arrowIndigo)"/>
+<g><rect x="522.0" y="166.5" width="220.0" height="23.0" rx="11.5" fill="#FFFFFF" stroke="#A5B4FC" stroke-width="1.2"/><text x="632.0" y="182.0" text-anchor="middle" class="sans" font-size="11.5" font-weight="700" fill="#4338CA">REST API &amp; WebSockets (:8000)</text></g>
+<path d="M 898.0 397.0 L 1032.0 397.0" fill="none" stroke="#0D9488" stroke-width="2.2" marker-start="url(#arrowTeal)" marker-end="url(#arrowTeal)"/>
+<g><rect x="917.0" y="355.0" width="96.0" height="22.0" rx="11.0" fill="#FFFFFF" stroke="#99F6E4" stroke-width="1.2"/><text x="965.0" y="369.9" text-anchor="middle" class="sans" font-size="11" font-weight="700" fill="#0F766E">REST / WS</text></g>
+<g><rect x="917.0" y="417.0" width="96.0" height="22.0" rx="11.0" fill="#F0FDFA" stroke="#99F6E4" stroke-width="1.2"/><text x="965.0" y="431.9" text-anchor="middle" class="mono" font-size="11" font-weight="700" fill="#0F766E">Port :8888</text></g>
+<path d="M 490.0 678.0 L 490.0 546.0" fill="none" stroke="#4F46E5" stroke-width="2" marker-end="url(#arrowIndigo)"/>
+<g><rect x="397.0" y="586.5" width="186.0" height="23.0" rx="11.5" fill="#FFFFFF" stroke="#C7D2FE" stroke-width="1.2"/><text x="490.0" y="602.0" text-anchor="middle" class="sans" font-size="11.5" font-weight="700" fill="#4338CA">Mounted read-write (rw)</text></g>
+<path d="M 768.0 678.0 L 768.0 546.0" fill="none" stroke="#475569" stroke-width="2" marker-end="url(#arrowSlate)"/>
+<g><rect x="666.0" y="586.5" width="204.0" height="23.0" rx="11.5" fill="#FFFFFF" stroke="#CBD5E1" stroke-width="1.2"/><text x="768.0" y="601.8" text-anchor="middle" class="mono" font-size="10.8" font-weight="700" fill="#334155">./data (ro) · ./output (rw)</text></g>
+<path d="M 1168.0 678.0 L 1168.0 546.0" fill="none" stroke="#0D9488" stroke-width="2" marker-end="url(#arrowTeal)"/>
+<g><rect x="1066.0" y="586.5" width="204.0" height="23.0" rx="11.5" fill="#FFFFFF" stroke="#99F6E4" stroke-width="1.2"/><text x="1168.0" y="601.8" text-anchor="middle" class="mono" font-size="10.8" font-weight="700" fill="#0F766E">./data (ro) · ./output (rw)</text></g>
+</svg>

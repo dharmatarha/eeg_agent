@@ -1,0 +1,195 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1440 770" width="1440" height="770">
+
+  <defs>
+    <filter id="cardShadow" x="-8%" y="-8%" width="116%" height="122%">
+      <feGaussianBlur in="SourceAlpha" stdDeviation="2.4" result="blur"/>
+      <feOffset in="blur" dx="0" dy="2" result="offsetBlur"/>
+      <feComponentTransfer in="offsetBlur" result="shadow">
+        <feFuncA type="linear" slope="0.07"/>
+      </feComponentTransfer>
+      <feMerge>
+        <feMergeNode in="shadow"/>
+        <feMergeNode in="SourceGraphic"/>
+      </feMerge>
+    </filter>
+    <marker id="arrowSlate" viewBox="0 0 10 10" refX="8.5" refY="5" markerWidth="6.5" markerHeight="6.5" orient="auto-start-reverse">
+      <path d="M 1 1.5 L 8.5 5 L 1 8.5 z" fill="#475569"/>
+    </marker>
+    <marker id="arrowBlue" viewBox="0 0 10 10" refX="8.5" refY="5" markerWidth="6.5" markerHeight="6.5" orient="auto-start-reverse">
+      <path d="M 1 1.5 L 8.5 5 L 1 8.5 z" fill="#2563EB"/>
+    </marker>
+    <marker id="arrowIndigo" viewBox="0 0 10 10" refX="8.5" refY="5" markerWidth="6.5" markerHeight="6.5" orient="auto-start-reverse">
+      <path d="M 1 1.5 L 8.5 5 L 1 8.5 z" fill="#4F46E5"/>
+    </marker>
+    <marker id="arrowTeal" viewBox="0 0 10 10" refX="8.5" refY="5" markerWidth="6.5" markerHeight="6.5" orient="auto-start-reverse">
+      <path d="M 1 1.5 L 8.5 5 L 1 8.5 z" fill="#0D9488"/>
+    </marker>
+    <marker id="arrowAmber" viewBox="0 0 10 10" refX="8.5" refY="5" markerWidth="6.5" markerHeight="6.5" orient="auto-start-reverse">
+      <path d="M 1 1.5 L 8.5 5 L 1 8.5 z" fill="#D97706"/>
+    </marker>
+    <style>
+      .sans { font-family: Lato, 'DejaVu Sans', 'Liberation Sans', sans-serif; }
+      .mono { font-family: 'DejaVu Sans Mono', 'Liberation Mono', monospace; }
+    </style>
+  </defs>
+
+<rect x="0" y="0" width="1440" height="770" fill="#FFFFFF"/>
+<rect x="24" y="24" width="564" height="722" rx="14" fill="#F8FAFC" stroke="#CBD5E1" stroke-width="1.5"/>
+<text x="46" y="53" class="sans" font-size="12" font-weight="800" letter-spacing="1.0" fill="#334155">1. OFFLINE INGESTION PIPELINES</text>
+<g><rect x="374.0" y="37.0" width="196.0" height="22.0" rx="11.0" fill="#FFFFFF" stroke="#CBD5E1" stroke-width="1.2"/><text x="472.0" y="51.7" text-anchor="middle" class="mono" font-size="10.6" font-weight="700" fill="#475569">scripts/ingest_rag_data.py</text></g>
+<rect x="42" y="78" width="528" height="148" rx="10" fill="#FFFFFF" stroke="#E2E8F0" stroke-width="1.2"/>
+<text x="58" y="102" class="sans" font-size="12.5" font-weight="800" fill="#1E293B">Scientific Papers</text>
+<text x="175" y="102" class="mono" font-size="11.2" font-weight="500" fill="#64748B">rag_docs/articles/*.pdf</text>
+<g>
+<rect x="56" y="118" width="144" height="88" rx="8" fill="#FFFFFF" stroke="#BFDBFE" stroke-width="1.5"/>
+<path d="M 64 118 H 192 Q 200 118 200 126 V 124.5 H 56 V 126 Q 56 118 64 118 Z" fill="#2563EB"/>
+</g>
+<text x="128.0" y="146" text-anchor="middle" class="sans" font-size="12.5" font-weight="800" fill="#0F172A">Scientific PDFs</text><text x="128.0" y="166" text-anchor="middle" class="sans" font-size="11" font-weight="500" fill="#475569">Experimental EEG</text><text x="128.0" y="183" text-anchor="middle" class="sans" font-size="10.8" font-weight="400" fill="#64748B">filter &amp; ICA methods</text>
+<g>
+<rect x="222" y="118" width="158" height="88" rx="8" fill="#FFFFFF" stroke="#BFDBFE" stroke-width="1.5"/>
+<path d="M 230 118 H 372 Q 380 118 380 126 V 124.5 H 222 V 126 Q 222 118 230 118 Z" fill="#2563EB"/>
+</g>
+<text x="301.0" y="146" text-anchor="middle" class="sans" font-size="12.5" font-weight="800" fill="#0F172A">Docling / PyPDF</text><text x="301.0" y="166" text-anchor="middle" class="sans" font-size="11" font-weight="500" fill="#475569">HybridChunker (512 tok)</text><text x="301.0" y="183" text-anchor="middle" class="sans" font-size="10.8" font-weight="400" fill="#64748B">Fallback: 2,000-char split</text>
+<g>
+<rect x="402" y="118" width="154" height="88" rx="8" fill="#FFFFFF" stroke="#BFDBFE" stroke-width="1.5"/>
+<path d="M 410 118 H 548 Q 556 118 556 126 V 124.5 H 402 V 126 Q 402 118 410 118 Z" fill="#2563EB"/>
+</g>
+<text x="479.0" y="146" text-anchor="middle" class="sans" font-size="12.5" font-weight="800" fill="#0F172A">LLM Summarizer</text><text x="479.0" y="166" text-anchor="middle" class="sans" font-size="11" font-weight="500" fill="#475569">Full-text summary</text><text x="479.0" y="183" text-anchor="middle" class="sans" font-size="10.8" font-weight="400" fill="#64748B">injected into metadata</text>
+<path d="M 200.0 162.0 L 218.0 162.0" fill="none" stroke="#2563EB" stroke-width="1.8" marker-end="url(#arrowBlue)"/>
+<path d="M 380.0 162.0 L 398.0 162.0" fill="none" stroke="#2563EB" stroke-width="1.8" marker-end="url(#arrowBlue)"/>
+<rect x="42" y="244" width="528" height="148" rx="10" fill="#FFFFFF" stroke="#E2E8F0" stroke-width="1.2"/>
+<text x="58" y="268" class="sans" font-size="12.5" font-weight="800" fill="#1E293B">Reference Textbooks</text>
+<text x="200" y="268" class="mono" font-size="11.2" font-weight="500" fill="#64748B">rag_docs/books/*.pdf</text>
+<g>
+<rect x="56" y="284" width="144" height="88" rx="8" fill="#FFFFFF" stroke="#C7D2FE" stroke-width="1.5"/>
+<path d="M 64 284 H 192 Q 200 284 200 292 V 290.5 H 56 V 292 Q 56 284 64 284 Z" fill="#4F46E5"/>
+</g>
+<text x="128.0" y="312" text-anchor="middle" class="sans" font-size="12.5" font-weight="800" fill="#0F172A">Textbook PDFs</text><text x="128.0" y="332" text-anchor="middle" class="sans" font-size="11" font-weight="500" fill="#475569">Neuroimaging theory</text><text x="128.0" y="349" text-anchor="middle" class="sans" font-size="10.8" font-weight="400" fill="#64748B">&amp; mathematical foundations</text>
+<g>
+<rect x="222" y="284" width="158" height="88" rx="8" fill="#FFFFFF" stroke="#C7D2FE" stroke-width="1.5"/>
+<path d="M 230 284 H 372 Q 380 284 380 292 V 290.5 H 222 V 292 Q 222 284 230 284 Z" fill="#4F46E5"/>
+</g>
+<text x="301.0" y="312" text-anchor="middle" class="sans" font-size="12.5" font-weight="800" fill="#0F172A">Docling / PyPDF</text><text x="301.0" y="332" text-anchor="middle" class="sans" font-size="11" font-weight="500" fill="#475569">HybridChunker (512 tok)</text><text x="301.0" y="349" text-anchor="middle" class="sans" font-size="10.8" font-weight="400" fill="#64748B">Fallback: 3,000-char split</text>
+<g>
+<rect x="402" y="284" width="154" height="88" rx="8" fill="#FFFFFF" stroke="#C7D2FE" stroke-width="1.5"/>
+<path d="M 410 284 H 548 Q 556 284 556 292 V 290.5 H 402 V 292 Q 402 284 410 284 Z" fill="#4F46E5"/>
+</g>
+<text x="479.0" y="312" text-anchor="middle" class="sans" font-size="12.5" font-weight="800" fill="#0F172A">Title Metadata</text><text x="479.0" y="332" text-anchor="middle" class="sans" font-size="11" font-weight="500" fill="#475569">Source textbook title</text><text x="479.0" y="349" text-anchor="middle" class="sans" font-size="10.8" font-weight="400" fill="#64748B">injected per chunk</text>
+<path d="M 200.0 328.0 L 218.0 328.0" fill="none" stroke="#4F46E5" stroke-width="1.8" marker-end="url(#arrowIndigo)"/>
+<path d="M 380.0 328.0 L 398.0 328.0" fill="none" stroke="#4F46E5" stroke-width="1.8" marker-end="url(#arrowIndigo)"/>
+<rect x="42" y="410" width="528" height="316" rx="10" fill="#FFFFFF" stroke="#E2E8F0" stroke-width="1.2"/>
+<text x="58" y="434" class="sans" font-size="12.5" font-weight="800" fill="#1E293B">MNE-Python API Reference</text>
+<text x="236" y="434" class="mono" font-size="11.2" font-weight="500" fill="#64748B">rag_docs/mne_python_docs/*.txt, *.md</text>
+<g>
+<rect x="56" y="538" width="144" height="88" rx="8" fill="#FFFFFF" stroke="#99F6E4" stroke-width="1.5"/>
+<path d="M 64 538 H 192 Q 200 538 200 546 V 544.5 H 56 V 546 Q 56 538 64 538 Z" fill="#0D9488"/>
+</g>
+<text x="128.0" y="566" text-anchor="middle" class="sans" font-size="12.5" font-weight="800" fill="#0F172A">API Docs (TXT/MD)</text><text x="128.0" y="586" text-anchor="middle" class="sans" font-size="11" font-weight="500" fill="#475569">TextLoader</text><text x="128.0" y="603" text-anchor="middle" class="sans" font-size="10.8" font-weight="400" fill="#64748B">Classes &amp; signatures</text>
+<g>
+<rect x="222" y="538" width="154" height="88" rx="8" fill="#FFFFFF" stroke="#99F6E4" stroke-width="1.5"/>
+<path d="M 230 538 H 368 Q 376 538 376 546 V 544.5 H 222 V 546 Q 222 538 230 538 Z" fill="#0D9488"/>
+</g>
+<text x="299.0" y="566" text-anchor="middle" class="sans" font-size="12.5" font-weight="800" fill="#0F172A">Parent Splitter</text><text x="299.0" y="586" text-anchor="middle" class="sans" font-size="11" font-weight="500" fill="#475569">2,000-char chunks</text><text x="299.0" y="603" text-anchor="middle" class="sans" font-size="10.8" font-weight="400" fill="#64748B">Preserves full context</text>
+<g>
+<rect x="402" y="452" width="154" height="88" rx="8" fill="#FFFFFF" stroke="#99F6E4" stroke-width="1.5"/>
+<path d="M 410 452 H 548 Q 556 452 556 460 V 458.5 H 402 V 460 Q 402 452 410 452 Z" fill="#0D9488"/>
+</g>
+<text x="479.0" y="480" text-anchor="middle" class="sans" font-size="12.5" font-weight="800" fill="#0F172A">Child Splitter</text><text x="479.0" y="500" text-anchor="middle" class="sans" font-size="11" font-weight="500" fill="#475569">400-char sub-chunks</text><text x="479.0" y="517" text-anchor="middle" class="sans" font-size="10.8" font-weight="400" fill="#64748B">Linked via parent_id</text>
+<g>
+<rect x="402" y="620" width="154" height="88" rx="8" fill="#FFFFFF" stroke="#FDE68A" stroke-width="1.5"/>
+<path d="M 410 620 H 548 Q 556 620 556 628 V 626.5 H 402 V 628 Q 402 620 410 620 Z" fill="#D97706"/>
+</g>
+<text x="479.0" y="648" text-anchor="middle" class="sans" font-size="12.5" font-weight="800" fill="#0F172A">Local KV Store</text><text x="479.0" y="668" text-anchor="middle" class="sans" font-size="11" font-weight="500" fill="#475569">Serialize full 2,000-char</text><text x="479.0" y="685" text-anchor="middle" class="sans" font-size="10.8" font-weight="400" fill="#64748B">parent docs by ID</text>
+<path d="M 200.0 582.0 L 218.0 582.0" fill="none" stroke="#0D9488" stroke-width="1.8" marker-end="url(#arrowTeal)"/>
+<path d="M 376.0 566.0 L 382.5 566.0 Q 389.0 566.0 389.0 559.5 L 389.0 500.5 Q 389.0 496.0 393.5 496.0 L 398.0 496.0" fill="none" stroke="#0D9488" stroke-width="1.8" marker-end="url(#arrowTeal)"/>
+<path d="M 376.0 598.0 L 382.5 598.0 Q 389.0 598.0 389.0 604.5 L 389.0 659.5 Q 389.0 664.0 393.5 664.0 L 398.0 664.0" fill="none" stroke="#D97706" stroke-width="1.8" marker-end="url(#arrowAmber)"/>
+<rect x="610" y="24" width="260" height="722" rx="14" fill="#F8FAFC" stroke="#CBD5E1" stroke-width="1.5"/>
+<text x="740" y="51" text-anchor="middle" class="sans" font-size="12" font-weight="800" letter-spacing="1.0" fill="#334155">2. PERSISTENT STORES</text>
+<g><rect x="621.0" y="65.0" width="238.0" height="22.0" rx="11.0" fill="#FFFFFF" stroke="#CBD5E1" stroke-width="1.2"/><text x="740.0" y="79.5" text-anchor="middle" class="mono" font-size="10.0" font-weight="700" fill="#475569">./chroma_data (gemini-embedding-001)</text></g>
+
+    <g filter="url(#cardShadow)">
+      <path d="M 632 155 V 281 A 108.0 13 0 0 0 848 281 V 155 Z"
+            fill="#EEF2FF" stroke="#4F46E5" stroke-width="1.6"/>
+      <ellipse cx="740.0" cy="155" rx="108.0" ry="13"
+               fill="#E0E7FF" stroke="#4F46E5" stroke-width="1.6"/>
+    </g>
+    
+<text x="740" y="196" text-anchor="middle" class="sans" font-size="10.5" font-weight="800" letter-spacing="0.7" fill="#4338CA">CHROMA COLLECTION</text>
+<text x="740" y="219" text-anchor="middle" class="mono" font-size="13.5" font-weight="700" fill="#0F172A">neuroimage_methods</text>
+<text x="740" y="244" text-anchor="middle" class="sans" font-size="11.2" font-weight="500" fill="#475569">Paper &amp; textbook embeddings</text>
+<text x="740" y="263" text-anchor="middle" class="sans" font-size="11" font-weight="400" fill="#64748B">+ summaries &amp; book titles</text>
+
+    <g filter="url(#cardShadow)">
+      <path d="M 632 435 V 539 A 108.0 13 0 0 0 848 539 V 435 Z"
+            fill="#F0FDFA" stroke="#0D9488" stroke-width="1.6"/>
+      <ellipse cx="740.0" cy="435" rx="108.0" ry="13"
+               fill="#CCFBF1" stroke="#0D9488" stroke-width="1.6"/>
+    </g>
+    
+<text x="740" y="473" text-anchor="middle" class="sans" font-size="10.5" font-weight="800" letter-spacing="0.7" fill="#0F766E">CHROMA COLLECTION</text>
+<text x="740" y="495" text-anchor="middle" class="mono" font-size="13.5" font-weight="700" fill="#0F172A">neuroimage_api</text>
+<text x="740" y="518" text-anchor="middle" class="sans" font-size="11.2" font-weight="500" fill="#475569">400-char child vectors</text>
+<text x="740" y="535" text-anchor="middle" class="sans" font-size="10.8" font-weight="400" fill="#64748B">with parent_id pointers</text>
+
+    <g filter="url(#cardShadow)">
+      <path d="M 632 625 V 711 A 108.0 13 0 0 0 848 711 V 625 Z"
+            fill="#FFFBEB" stroke="#D97706" stroke-width="1.6"/>
+      <ellipse cx="740.0" cy="625" rx="108.0" ry="13"
+               fill="#FEF3C7" stroke="#D97706" stroke-width="1.6"/>
+    </g>
+    
+<text x="740" y="660" text-anchor="middle" class="sans" font-size="10.5" font-weight="800" letter-spacing="0.7" fill="#B45309">FILESYSTEM KV STORE</text>
+<text x="740" y="681" text-anchor="middle" class="mono" font-size="13" font-weight="700" fill="#0F172A">Persistent Docstore</text>
+<text x="740" y="701" text-anchor="middle" class="sans" font-size="11" font-weight="500" fill="#475569">2,000-char full parent API docs</text>
+<path d="M 556.0 162.0 L 587.0 162.0 Q 595.0 162.0 595.0 170.0 L 595.0 188.0 Q 595.0 196.0 603.0 196.0 L 628.0 196.0" fill="none" stroke="#2563EB" stroke-width="1.9" marker-end="url(#arrowBlue)"/>
+<path d="M 556.0 328.0 L 587.0 328.0 Q 595.0 328.0 595.0 320.0 L 595.0 260.0 Q 595.0 252.0 603.0 252.0 L 628.0 252.0" fill="none" stroke="#4F46E5" stroke-width="1.9" marker-end="url(#arrowIndigo)"/>
+<path d="M 556.0 496.0 L 628.0 496.0" fill="none" stroke="#0D9488" stroke-width="1.9" marker-end="url(#arrowTeal)"/>
+<path d="M 556.0 664.0 L 628.0 664.0" fill="none" stroke="#D97706" stroke-width="1.9" marker-end="url(#arrowAmber)"/>
+<path d="M 740.0 554.0 L 740.0 608.0" fill="none" stroke="#D97706" stroke-width="2" marker-end="url(#arrowAmber)"/>
+<g><rect x="676.0" y="570.5" width="128.0" height="21.0" rx="10.5" fill="#FFFFFF" stroke="#FCD34D" stroke-width="1.2"/><text x="740.0" y="584.7" text-anchor="middle" class="sans" font-size="10.5" font-weight="700" fill="#B45309">Resolve parent_id</text></g>
+<rect x="894" y="24" width="522" height="722" rx="14" fill="#F8FAFC" stroke="#CBD5E1" stroke-width="1.5"/>
+<text x="916" y="53" class="sans" font-size="12" font-weight="800" letter-spacing="1.0" fill="#334155">3. RUNTIME RETRIEVAL FLOW</text>
+<g><rect x="1242.0" y="37.0" width="156.0" height="22.0" rx="11.0" fill="#FFFFFF" stroke="#CBD5E1" stroke-width="1.2"/><text x="1320.0" y="51.7" text-anchor="middle" class="mono" font-size="10.6" font-weight="700" fill="#475569">scientific_rag tool</text></g>
+<g filter="url(#cardShadow)">
+<rect x="912" y="336" width="132" height="82" rx="8" fill="#FFFFFF" stroke="#93C5FD" stroke-width="1.5"/>
+<path d="M 920 336 H 1036 Q 1044 336 1044 344 V 342.5 H 912 V 344 Q 912 336 920 336 Z" fill="#2563EB"/>
+</g>
+<text x="978.0" y="364" text-anchor="middle" class="sans" font-size="12.5" font-weight="800" fill="#0F172A">Agent Query</text><text x="978.0" y="384" text-anchor="middle" class="sans" font-size="11" font-weight="500" fill="#475569">Planner / Executor</text><text x="978.0" y="401" text-anchor="middle" class="sans" font-size="10.8" font-weight="400" fill="#64748B">parameter or API lookup</text>
+<g filter="url(#cardShadow)">
+<rect x="1068" y="336" width="138" height="82" rx="8" fill="#FFFFFF" stroke="#A5B4FC" stroke-width="1.5"/>
+<path d="M 1076 336 H 1198 Q 1206 336 1206 344 V 342.5 H 1068 V 344 Q 1068 336 1076 336 Z" fill="#4F46E5"/>
+</g>
+<text x="1137.0" y="364" text-anchor="middle" class="sans" font-size="12.5" font-weight="800" fill="#0F172A">Target Filter</text><text x="1137.0" y="384" text-anchor="middle" class="sans" font-size="11" font-weight="500" fill="#475569">Route by domain:</text><text x="1137.0" y="401" text-anchor="middle" class="sans" font-size="10.8" font-weight="400" fill="#64748B">methods | api | both</text>
+<path d="M 1044.0 377.0 L 1064.0 377.0" fill="none" stroke="#2563EB" stroke-width="1.9" marker-end="url(#arrowBlue)"/>
+<g filter="url(#cardShadow)">
+<rect x="1058" y="214" width="158" height="66" rx="8" fill="#FFFFFF" stroke="#C7D2FE" stroke-width="1.5"/>
+<path d="M 1066 214 H 1208 Q 1216 214 1216 222 V 220.5 H 1058 V 222 Q 1058 214 1066 214 Z" fill="#4F46E5"/>
+</g>
+<text x="1137.0" y="243" text-anchor="middle" class="sans" font-size="12.5" font-weight="800" fill="#0F172A">Similarity Search</text><text x="1137.0" y="263" text-anchor="middle" class="sans" font-size="11.2" font-weight="500" fill="#475569">Top-k vector match (k = 5)</text>
+<path d="M 1137.0 336.0 L 1137.0 284.0" fill="none" stroke="#4F46E5" stroke-width="1.9" marker-end="url(#arrowIndigo)"/>
+<g><rect x="1079.0" y="301.0" width="116.0" height="20.0" rx="10.0" fill="#EEF2FF" stroke="#C7D2FE" stroke-width="1.2"/><text x="1137.0" y="314.7" text-anchor="middle" class="mono" font-size="10.5" font-weight="700" fill="#4338CA">methods / both</text></g>
+<path d="M 1058.0 247.0 L 852.0 247.0" fill="none" stroke="#4F46E5" stroke-width="1.9" marker-end="url(#arrowIndigo)"/>
+<g><rect x="905.0" y="237.0" width="106.0" height="20.0" rx="10.0" fill="#FFFFFF" stroke="#C7D2FE" stroke-width="1.2"/><text x="958.0" y="250.7" text-anchor="middle" class="sans" font-size="10.5" font-weight="700" fill="#4338CA">Query vectors</text></g>
+<g filter="url(#cardShadow)">
+<rect x="1058" y="474" width="158" height="66" rx="8" fill="#FFFFFF" stroke="#99F6E4" stroke-width="1.5"/>
+<path d="M 1066 474 H 1208 Q 1216 474 1216 482 V 480.5 H 1058 V 482 Q 1058 474 1066 474 Z" fill="#0D9488"/>
+</g>
+<text x="1137.0" y="503" text-anchor="middle" class="sans" font-size="12.5" font-weight="800" fill="#0F172A">Child Vector Match</text><text x="1137.0" y="523" text-anchor="middle" class="sans" font-size="11.2" font-weight="500" fill="#475569">Match 400-char API chunks</text>
+<path d="M 1137.0 418.0 L 1137.0 470.0" fill="none" stroke="#0D9488" stroke-width="1.9" marker-end="url(#arrowTeal)"/>
+<g><rect x="1091.0" y="433.0" width="92.0" height="20.0" rx="10.0" fill="#F0FDFA" stroke="#99F6E4" stroke-width="1.2"/><text x="1137.0" y="446.7" text-anchor="middle" class="mono" font-size="10.5" font-weight="700" fill="#0F766E">api / both</text></g>
+<path d="M 1058.0 507.0 L 852.0 507.0" fill="none" stroke="#0D9488" stroke-width="1.9" marker-end="url(#arrowTeal)"/>
+<g><rect x="904.0" y="497.0" width="108.0" height="20.0" rx="10.0" fill="#FFFFFF" stroke="#99F6E4" stroke-width="1.2"/><text x="958.0" y="510.7" text-anchor="middle" class="sans" font-size="10.5" font-weight="700" fill="#0F766E">Match children</text></g>
+<g filter="url(#cardShadow)">
+<rect x="1244" y="318" width="154" height="118" rx="10" fill="#FFFFFF" stroke="#93C5FD" stroke-width="1.5"/>
+<path d="M 1254 318 H 1388 Q 1398 318 1398 328 V 324.5 H 1244 V 328 Q 1244 318 1254 318 Z" fill="#2563EB"/>
+</g>
+<text x="1321" y="354" text-anchor="middle" class="sans" font-size="13" font-weight="800" fill="#0F172A">Combined</text>
+<text x="1321" y="372" text-anchor="middle" class="sans" font-size="13" font-weight="800" fill="#0F172A">Context Payload</text>
+<line x1="1260" y1="384" x2="1382" y2="384" stroke="#E2E8F0" stroke-width="1"/>
+<text x="1321" y="402" text-anchor="middle" class="sans" font-size="10.8" font-weight="500" fill="#475569">Returned to Agent &amp;</text>
+<text x="1321" y="419" text-anchor="middle" class="mono" font-size="10.3" font-weight="600" fill="#1D4ED8">logged in rag_history</text>
+<path d="M 848.0 168.0 L 1313.0 168.0 Q 1321.0 168.0 1321.0 176.0 L 1321.0 314.0" fill="none" stroke="#4F46E5" stroke-width="2.1" marker-end="url(#arrowIndigo)"/>
+<g><rect x="974.0" y="156.5" width="242.0" height="23.0" rx="11.5" fill="#FFFFFF" stroke="#A5B4FC" stroke-width="1.2"/><text x="1095.0" y="171.8" text-anchor="middle" class="sans" font-size="11" font-weight="700" fill="#4338CA">Return Excerpts + Global Summaries</text></g>
+<path d="M 848.0 672.0 L 1313.0 672.0 Q 1321.0 672.0 1321.0 664.0 L 1321.0 440.0" fill="none" stroke="#D97706" stroke-width="2.1" marker-end="url(#arrowAmber)"/>
+<g><rect x="955.0" y="660.5" width="280.0" height="23.0" rx="11.5" fill="#FFFFFF" stroke="#FCD34D" stroke-width="1.2"/><text x="1095.0" y="675.9" text-anchor="middle" class="sans" font-size="11" font-weight="700" fill="#B45309">Return Top 3 Full Parent Docs (2,000 chars)</text></g>
+</svg>
