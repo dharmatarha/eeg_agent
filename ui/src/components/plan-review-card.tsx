@@ -3,8 +3,7 @@
 /**
  * PlanReviewCard — HITL component for reviewing the analysis plan.
  *
- * Renders the plan as markdown with three action buttons:
- * ✅ Approve, ✏️ Edit (with inline feedback), ❌ Reject
+ * Renders the plan as markdown with Approve, Edit/Request Plan Revision, and Reject actions.
  */
 
 import { useState } from "react";
@@ -20,16 +19,31 @@ interface PlanReviewCardProps {
   requiresAction: boolean;
 }
 
-export function PlanReviewCard({ id, plan, requiresAction }: PlanReviewCardProps) {
-  const { approve, reject, phase, messages } = useEegSession();
+export function PlanReviewCard({
+  id,
+  plan,
+  requiresAction,
+}: PlanReviewCardProps) {
+  const { approve, reject, phase, planRejected, messages } = useEegSession();
   const [editing, setEditing] = useState(false);
   const [feedback, setFeedback] = useState("");
 
   const planMessages = messages.filter(
     (m) => m.type === "plan_ready" || m.type === "hitl_required"
   );
-  const isLatest = planMessages.length === 0 || planMessages[planMessages.length - 1].id === id;
+  const isLatest =
+    planMessages.length === 0 ||
+    planMessages[planMessages.length - 1].id === id;
   const isWaiting = phase === "awaiting_hitl" && requiresAction && isLatest;
+  const isApprovedCard =
+    !isWaiting &&
+    isLatest &&
+    !planRejected &&
+    phase !== "awaiting_hitl" &&
+    phase !== "planner" &&
+    phase !== "ingest";
+
+  const trimmedFeedback = feedback.trim();
 
   return (
     <div className="rounded-xl border border-white/10 bg-slate-800/60 backdrop-blur overflow-hidden">
@@ -44,7 +58,7 @@ export function PlanReviewCard({ id, plan, requiresAction }: PlanReviewCardProps
             Awaiting Review
           </span>
         )}
-        {!isWaiting && isLatest && phase !== "awaiting_hitl" && phase !== "failed" && (
+        {isApprovedCard && (
           <span className="text-xs px-2 py-1 rounded-full bg-emerald-500/20 text-emerald-400 font-medium">
             ✅ Approved
           </span>
@@ -54,7 +68,7 @@ export function PlanReviewCard({ id, plan, requiresAction }: PlanReviewCardProps
             🔄 Revised
           </span>
         )}
-        {phase === "failed" && isLatest && (
+        {isLatest && planRejected && (
           <span className="text-xs px-2 py-1 rounded-full bg-red-500/20 text-red-400 font-medium">
             ❌ Rejected
           </span>
@@ -63,7 +77,12 @@ export function PlanReviewCard({ id, plan, requiresAction }: PlanReviewCardProps
 
       {/* Plan content */}
       <div className="px-5 py-4 max-h-96 overflow-y-auto prose prose-invert prose-sm prose-slate max-w-none">
-        <ReactMarkdown remarkPlugins={[remarkGfm, remarkMath]} rehypePlugins={[rehypeKatex]}>{plan}</ReactMarkdown>
+        <ReactMarkdown
+          remarkPlugins={[remarkGfm, remarkMath]}
+          rehypePlugins={[rehypeKatex]}
+        >
+          {plan}
+        </ReactMarkdown>
       </div>
 
       {/* Actions */}
@@ -74,7 +93,7 @@ export function PlanReviewCard({ id, plan, requiresAction }: PlanReviewCardProps
               <textarea
                 value={feedback}
                 onChange={(e) => setFeedback(e.target.value)}
-                placeholder="Provide feedback or modifications to the plan..."
+                placeholder="Describe the changes or additions you want the Planner to make..."
                 rows={3}
                 className="w-full bg-slate-900/50 border border-white/10 rounded-lg px-3 py-2 text-sm text-slate-200 placeholder-slate-500 outline-none focus:ring-2 focus:ring-indigo-500/50 resize-y"
                 autoFocus
@@ -82,21 +101,52 @@ export function PlanReviewCard({ id, plan, requiresAction }: PlanReviewCardProps
             </div>
           )}
           <div className="flex gap-2">
-            <button
-              onClick={() => approve(editing ? feedback : undefined)}
-              className="flex-1 py-2 px-4 rounded-lg text-sm font-semibold bg-gradient-to-r from-emerald-600 to-emerald-500 text-white hover:from-emerald-500 hover:to-emerald-400 transition-all shadow-lg shadow-emerald-500/20"
-            >
-              ✅ {editing ? "Approve with Feedback" : "Approve"}
-            </button>
-            {!editing && (
-              <button
-                onClick={() => setEditing(true)}
-                className="py-2 px-4 rounded-lg text-sm font-semibold bg-slate-700 text-slate-300 hover:bg-slate-600 transition-all"
-              >
-                ✏️ Edit
-              </button>
+            {editing ? (
+              <>
+                <button
+                  type="button"
+                  disabled={!trimmedFeedback}
+                  onClick={() => {
+                    if (!trimmedFeedback) return;
+                    approve(trimmedFeedback);
+                    setEditing(false);
+                    setFeedback("");
+                  }}
+                  className="flex-1 py-2 px-4 rounded-lg text-sm font-semibold bg-gradient-to-r from-indigo-600 to-indigo-500 text-white hover:from-indigo-500 hover:to-indigo-400 disabled:opacity-40 disabled:cursor-not-allowed transition-all shadow-lg shadow-indigo-500/20"
+                >
+                  🔄 Request Plan Revision
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setEditing(false);
+                    setFeedback("");
+                  }}
+                  className="py-2 px-4 rounded-lg text-sm font-semibold bg-slate-700 text-slate-300 hover:bg-slate-600 transition-all"
+                >
+                  Cancel
+                </button>
+              </>
+            ) : (
+              <>
+                <button
+                  type="button"
+                  onClick={() => approve()}
+                  className="flex-1 py-2 px-4 rounded-lg text-sm font-semibold bg-gradient-to-r from-emerald-600 to-emerald-500 text-white hover:from-emerald-500 hover:to-emerald-400 transition-all shadow-lg shadow-emerald-500/20"
+                >
+                  ✅ Approve
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setEditing(true)}
+                  className="py-2 px-4 rounded-lg text-sm font-semibold bg-slate-700 text-slate-300 hover:bg-slate-600 transition-all"
+                >
+                  ✏️ Edit
+                </button>
+              </>
             )}
             <button
+              type="button"
               onClick={reject}
               className="py-2 px-4 rounded-lg text-sm font-semibold bg-red-600/20 text-red-400 hover:bg-red-600/30 border border-red-500/30 transition-all"
             >

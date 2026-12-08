@@ -54,10 +54,12 @@ const phaseBadge: Record<string, { label: string; color: string }> = {
 function SessionContent() {
   const params = useParams();
   const router = useRouter();
-  const runId = params.runId as string;
+  const routeRunId = params.runId as string;
   const {
+    runId: sessionRunId,
     connect,
     phase,
+    planRejected,
     cancel,
     codeBlocks,
     plots,
@@ -70,6 +72,7 @@ function SessionContent() {
     setRunName,
     setRunSummary,
   } = useEegSession();
+  const effectiveRunId = sessionRunId || routeRunId;
   const [activeTab, setActiveTab] = useState<
     "summary" | "chat" | "code" | "plots" | "report"
   >("chat");
@@ -89,11 +92,11 @@ function SessionContent() {
 
   // Connect on mount
   useEffect(() => {
-    if (runId) {
-      connect(runId);
+    if (routeRunId) {
+      connect(routeRunId);
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [runId]);
+  }, [routeRunId]);
 
   useEffect(() => {
     getAuthConfig()
@@ -101,11 +104,13 @@ function SessionContent() {
       .catch(() => {});
   }, []);
 
-  // Auto-switch tabs based on phase transitions (summary is shown first for past/finished runs)
+  // Auto-switch tabs based on phase transitions (summary is shown first for completed/non-plan-rejected runs)
   /* eslint-disable react-hooks/set-state-in-effect */
   useEffect(() => {
-    if (phase === "completed" || phase === "failed") {
+    if (phase === "completed" || (phase === "failed" && !planRejected)) {
       setActiveTab("summary");
+    } else if (phase === "failed" && planRejected) {
+      setActiveTab("chat");
     } else if (phase === "executor") {
       setActiveTab("code");
     } else if (phase === "critic") {
@@ -113,22 +118,22 @@ function SessionContent() {
     } else if (phase === "awaiting_hitl" || phase === "planner" || phase === "ingest") {
       setActiveTab("chat");
     }
-  }, [phase]);
+  }, [phase, planRejected]);
   /* eslint-enable react-hooks/set-state-in-effect */
 
   const handleCancel = useCallback(async () => {
     cancel();
     try {
-      await cancelRun(runId);
+      await cancelRun(effectiveRunId);
     } catch {
       // best-effort
     }
-  }, [cancel, runId]);
+  }, [cancel, effectiveRunId]);
 
   const handleSaveName = async () => {
     setNameError(null);
     try {
-      const res = await renameRun(runId, draftName.trim() || null);
+      const res = await renameRun(effectiveRunId, draftName.trim() || null);
       setRunName(res.name);
       setIsEditingName(false);
       setSidebarRefreshKey((k) => k + 1);
@@ -140,7 +145,7 @@ function SessionContent() {
   const handleDelete = async () => {
     setDeleteError(null);
     try {
-      await deleteRun(runId, adminKey || undefined);
+      await deleteRun(effectiveRunId, adminKey || undefined);
       setShowDeleteConfirm(false);
       router.push("/");
     } catch (e) {
@@ -218,11 +223,11 @@ function SessionContent() {
                     <>
                       <span className="text-indigo-300">{runName}</span>{" "}
                       <code className="font-mono text-xs text-slate-500">
-                        ({runId})
+                        ({effectiveRunId})
                       </code>
                     </>
                   ) : (
-                    <code className="font-mono text-indigo-400">{runId}</code>
+                    <code className="font-mono text-indigo-400">{effectiveRunId}</code>
                   )}
                 </h1>
                 <button
@@ -273,7 +278,7 @@ function SessionContent() {
         {showDeleteConfirm && (
           <div className="border-b border-red-500/20 bg-red-950/30 px-6 py-3 flex flex-wrap items-center justify-between gap-3 text-xs">
             <span className="text-red-200">
-              Permanently delete <strong>{runName || runId}</strong> and all its artifacts?
+              Permanently delete <strong>{runName || effectiveRunId}</strong> and all its artifacts?
             </span>
             <div className="flex items-center gap-2">
               {requiresAdminKey && (
@@ -412,7 +417,7 @@ function SessionContent() {
           {activeTab === "summary" && isFinished && (
             <div className="h-full overflow-y-auto p-6 max-w-4xl mx-auto">
               <RunSummaryCard
-                runId={runId}
+                runId={effectiveRunId}
                 runName={runName}
                 summary={runSummary}
                 phase={phase === "failed" ? "failed" : "completed"}
@@ -496,7 +501,7 @@ function SessionContent() {
 
           {activeTab === "report" && (
             <div className="h-full overflow-y-auto p-6 max-w-4xl mx-auto">
-              <ReportViewer runId={runId} />
+              <ReportViewer runId={effectiveRunId} />
             </div>
           )}
         </div>

@@ -776,6 +776,245 @@ class TestBackgroundExecution:
             error_event = next(call.args[0] for call in mock_ws.send_json.call_args_list if call.args[0]["type"] == "error")
             assert "Disk read error" in error_event["message"]
 
+    @pytest.mark.asyncio
+    async def test_run_execution_loop_plan_rejection_emits_rejected_not_completed(self):
+        """Rejecting a plan emits 'rejected' (never 'completed') and closes observer sockets."""
+        import src.web.server as server
+        from src.web.server import run_execution_loop, RunPhase
+
+        run_id = "test_reject_plan_run"
+        mock_ws = MagicMock()
+        mock_ws.send_json = AsyncMock()
+        mock_ws.close = AsyncMock()
+
+        mock_hitl_event = MagicMock()
+        mock_hitl_event.wait = AsyncMock()
+
+        server.active_run = {
+            "run_id": run_id,
+            "directive": "Analyze data",
+            "data_path": "/fake/path",
+            "container_data_path": "/mnt/data/path",
+            "is_bids": False,
+            "initial_state": {"user_directive": "Analyze data"},
+            "phase": RunPhase.PLANNING,
+            "graph_app": None,
+            "graph_config": None,
+            "task": None,
+            "event_log": [],
+            "websockets": {mock_ws},
+            "hitl_event": mock_hitl_event,
+            "hitl_decision": {"decision": "reject"},
+            "error": None,
+        }
+
+        with patch("src.web.server._extract_metadata", return_value=("{}", False)), \
+             patch("src.web.server.update_run_status") as mock_status, \
+             patch("src.web.server.build_workflow") as mock_build, \
+             patch("src.web.server._run_graph_phase_1"), \
+             patch("src.web.server.finalize_run") as mock_finalize:
+            mock_graph = MagicMock()
+            mock_state = MagicMock()
+            mock_state.values = {"analysis_plan": "Plan v1"}
+            mock_graph.get_state.return_value = mock_state
+            mock_build.return_value = mock_graph
+
+            await run_execution_loop(run_id)
+
+        assert server.active_run is None
+        mock_finalize.assert_not_called()
+        sent_events = [call.args[0] for call in mock_ws.send_json.call_args_list]
+        sent_types = [e["type"] for e in sent_events]
+        assert "rejected" in sent_types
+        assert "completed" not in sent_types
+        mock_ws.close.assert_called_once_with(code=1000)
+        mock_status.assert_any_call(server.DB_PATH, run_id, RunPhase.FAILED.value, is_approved=False)
+
+    @pytest.mark.asyncio
+    async def test_run_execution_loop_streams_phase2_live_without_index_collision(self):
+        """Phase 2 streams critic transitions live and avoids replaying duplicate index-0 blocks/plots."""
+        import uuid
+        from langchain_core.messages import ToolMessage
+        import src.web.server as server
+        from src.web.server import run_execution_loop, RunPhase
+
+        run_id = "test_live_phase2_run"
+        mock_ws = MagicMock()
+        mock_ws.send_json = AsyncMock()
+        mock_ws.close = AsyncMock()
+
+        mock_hitl_event = MagicMock()
+        mock_hitl_event.wait = AsyncMock()
+
+        server.active_run = {
+            "run_id": run_id,
+            "directive": "Analyze data",
+            "data_path": "/fake/path",
+            "container_data_path": "/mnt/data/path",
+            "is_bids": False,
+            "initial_state": {"user_directive": "Analyze data"},
+            "phase": RunPhase.PLANNING,
+            "graph_app": None,
+            "graph_config": None,
+            "task": None,
+            "event_log": [],
+            "websockets": {mock_ws},
+            "hitl_event": mock_hitl_event,
+            "hitl_decision": {"decision": "approve", "feedback": ""},
+            "error": None,
+        }
+
+        critic_llm_phases = []
+
+        def fake_stream(input_val, config=None):
+            if input_val is not None:
+                yield {"planner": {"analysis_plan": "Plan"}}
+                return
+            cb = config["callbacks"][0]
+
+            # Iteration 1: Executor runs tool #0 then Critic rejects
+            t1 = uuid.uuid4()
+            cb.on_chain_start({}, {}, run_id=uuid.uuid4(), metadata={"langgraph_node": "executor"})
+            cb.on_tool_start({"name": "stateful_jupyter_exec"}, json.dumps({"code_string": "step1()"}), run_id=t1)
+            cb.on_tool_end(ToolMessage(content=json.dumps({"logs": "l1", "error": False, "images": ["p1"]}), tool_call_id="1"), run_id=t1)
+            yield {"executor": {"executed_code_blocks": [{"code": "step1()", "logs": "l1", "error": False}], "generated_plots": ["p1"]}}
+
+            cb.on_chain_start({}, {}, run_id=uuid.uuid4(), metadata={"langgraph_node": "critic"})
+            critic_llm_phases.append(server.active_run["phase"])
+            cb.on_llm_start({}, ["review"], run_id=uuid.uuid4())
+            yield {"critic": {"critic_feedback": "Fix amplitude scaling.", "is_approved": False}}
+
+            # Iteration 2: Executor runs tool #1 then Critic approves
+            cb.on_chain_start({}, {}, run_id=uuid.uuid4(), metadata={"langgraph_node": "executor"})
+            t2 = uuid.uuid4()
+            cb.on_tool_start({"name": "stateful_jupyter_exec"}, json.dumps({"code_string": "step2()"}), run_id=t2)
+            cb.on_tool_end(ToolMessage(content=json.dumps({"logs": "l2", "error": False, "images": ["p2"]}), tool_call_id="2"), run_id=t2)
+            yield {"executor": {"executed_code_blocks": [{"code": "step2()", "logs": "l2", "error": False}], "generated_plots": ["p2"]}}
+
+            cb.on_chain_start({}, {}, run_id=uuid.uuid4(), metadata={"langgraph_node": "critic"})
+            critic_llm_phases.append(server.active_run["phase"])
+            yield {"critic": {"critic_feedback": "APPROVE.", "is_approved": True}}
+
+        mock_graph = MagicMock()
+        mock_graph.stream.side_effect = fake_stream
+        mock_state = MagicMock()
+        mock_state.values = {"analysis_plan": "Plan"}
+        mock_graph.get_state.return_value = mock_state
+
+        with patch("src.web.server._extract_metadata", return_value=("{}", False)), \
+             patch("src.web.server.update_run_status"), \
+             patch("src.web.server.update_run_summary"), \
+             patch("src.web.server.build_workflow", return_value=mock_graph), \
+             patch("src.web.server.finalize_run", return_value={"report_path": "report.md", "summary": "done"}):
+            await run_execution_loop(run_id)
+
+        assert critic_llm_phases == [RunPhase.REVIEWING, RunPhase.REVIEWING]
+        sent_events = [call.args[0] for call in mock_ws.send_json.call_args_list]
+        code_events = [e for e in sent_events if e["type"] == "code_block"]
+        plot_events = [e for e in sent_events if e["type"] == "plot"]
+        verdict_events = [e for e in sent_events if e["type"] == "critic_verdict"]
+
+        # Exactly 2 monotonic code blocks & plots — no index-0 replay overwrite on retry
+        assert [(e["index"], e["code"]) for e in code_events] == [(0, "step1()"), (1, "step2()")]
+        assert [(e["index"], e["base64"]) for e in plot_events] == [(0, "p1"), (1, "p2")]
+        assert [(e["attempt"], e["approved"]) for e in verdict_events] == [(1, False), (2, True)]
+        # Strictly increasing seq numbers on all events
+        seqs = [e["seq"] for e in sent_events]
+        assert seqs == list(range(1, len(sent_events) + 1))
+
+    def test_websocket_resolves_run_name_replays_once_and_broadcasts_cancel(self, client):
+        """WS /stream resolves custom run name, replays event_log once, and broadcasts cancel."""
+        import src.web.server as server
+        from src.web.db import insert_run
+        from src.web.server import RunPhase
+
+        run_id = "run_ws_named_123"
+        insert_run(
+            db_path=server.DB_PATH,
+            run_id=run_id,
+            timestamp="2026-12-08T14:00:00",
+            directive="Check live stream",
+            status="planner",
+            is_approved=None,
+            data_path="/mnt/data/sample.fif",
+            name="erp-live",
+        )
+        mock_task = MagicMock()
+        mock_hitl = asyncio.Event()
+        with patch(
+            "src.web.server.active_run",
+            {
+                "run_id": run_id,
+                "name": "erp-live",
+                "phase": RunPhase.AWAITING_HITL,
+                "task": mock_task,
+                "event_log": [{"type": "status", "phase": "planner", "message": "Planning...", "seq": 1}],
+                "event_seq": 1,
+                "websockets": set(),
+                "hitl_event": mock_hitl,
+                "hitl_decision": None,
+            },
+        ):
+            with client.websocket_connect("/api/runs/erp-live/stream") as ws:
+                first = ws.receive_json()
+                assert first == {
+                    "type": "status",
+                    "phase": "planner",
+                    "message": "Planning...",
+                    "seq": 1,
+                }
+                ws.send_json({"type": "cancel"})
+                cancelled = ws.receive_json()
+                assert cancelled["type"] == "cancelled"
+                assert cancelled["thread_id"] == run_id
+                assert cancelled["seq"] == 2
+
+            assert server.active_run is None
+            mock_task.cancel.assert_called_once()
+
+    @pytest.mark.asyncio
+    async def test_cancel_endpoint_resolves_name_and_notifies_before_clearing(self, client):
+        """POST /api/runs/{name}/cancel broadcasts cancelled and closes WS before clearing active_run."""
+        import src.web.server as server
+        from src.web.db import insert_run
+        from src.web.server import RunPhase, cancel_run
+
+        run_id = "run_cancel_named_456"
+        insert_run(
+            db_path=server.DB_PATH,
+            run_id=run_id,
+            timestamp="2026-12-08T14:05:00",
+            directive="Cancel test",
+            status="executor",
+            is_approved=True,
+            data_path="/mnt/data/sample.fif",
+            name="erp-cancel-test",
+        )
+        mock_ws = MagicMock()
+        mock_ws.send_json = AsyncMock()
+        mock_ws.close = AsyncMock()
+        mock_task = MagicMock()
+
+        server.active_run = {
+            "run_id": run_id,
+            "phase": RunPhase.EXECUTING,
+            "task": mock_task,
+            "event_log": [],
+            "event_seq": 0,
+            "websockets": {mock_ws},
+        }
+        try:
+            resp = await cancel_run("erp-cancel-test")
+            assert resp.status_code == 200
+            assert json.loads(resp.body) == {"status": "cancelled", "run_id": run_id}
+            assert server.active_run is None
+            mock_task.cancel.assert_called_once()
+            mock_ws.send_json.assert_called_once()
+            assert mock_ws.send_json.call_args.args[0]["type"] == "cancelled"
+            mock_ws.close.assert_called_once_with(code=1000)
+        finally:
+            server.active_run = None
+
 
 
 class TestAgentProgressCallbackHandler:

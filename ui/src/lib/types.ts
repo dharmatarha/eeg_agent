@@ -8,18 +8,25 @@
 // ---------------------------------------------------------------------------
 
 export type ServerEvent =
-  | { type: "status"; phase: RunPhase; message: string }
-  | { type: "plan_ready"; plan: string }
-  | { type: "hitl_required"; plan: string }
+  | { type: "status"; phase: RunPhase; message: string; seq?: number }
+  | { type: "plan_ready"; plan: string; seq?: number }
+  | { type: "hitl_required"; plan: string; seq?: number }
   | {
       type: "code_block";
       index: number;
       code: string;
       logs: string;
       error: boolean;
+      seq?: number;
     }
-  | { type: "plot"; index: number; base64: string }
-  | { type: "critic_verdict"; approved: boolean; feedback: string }
+  | { type: "plot"; index: number; base64: string; seq?: number }
+  | {
+      type: "critic_verdict";
+      approved: boolean;
+      feedback: string;
+      attempt?: number;
+      seq?: number;
+    }
   | {
       type: "completed";
       thread_id: string;
@@ -29,8 +36,11 @@ export type ServerEvent =
         pipeline?: string;
         plots?: string[];
       };
+      seq?: number;
     }
-  | { type: "error"; message: string };
+  | { type: "rejected"; thread_id: string; message: string; seq?: number }
+  | { type: "cancelled"; thread_id: string; message: string; seq?: number }
+  | { type: "error"; message: string; seq?: number };
 
 // ---------------------------------------------------------------------------
 // Client → Server commands (sent over WebSocket)

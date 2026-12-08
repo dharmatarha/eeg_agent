@@ -3,15 +3,15 @@
 # Jupyter iopub idle sync, and DATA_DIR/OUTPUT_DIR path confinement) are tracked separately.
 
 Web UI, Bridge & Streaming
-- [ ] (1) Fix plan rejection event mismatch (`src/web/server.py`, `ui/src/providers/eeg-runtime.tsx`): emit a dedicated `rejected` / `failed` event instead of `completed` when a user rejects a plan, so the UI does not mark the run completed or switch to an empty Summary/Report view.
-- [ ] (2) Fix HITL "Approve with Feedback" UX and plan badge states (`ui/src/components/plan-review-card.tsx`, `ui/src/providers/eeg-runtime.tsx`):
+- [x] (1) Fix plan rejection event mismatch (`src/web/server.py`, `ui/src/providers/eeg-runtime.tsx`): emit a dedicated `rejected` / `failed` event instead of `completed` when a user rejects a plan, so the UI does not mark the run completed or switch to an empty Summary/Report view.
+- [x] (2) Fix HITL "Approve with Feedback" UX and plan badge states (`ui/src/components/plan-review-card.tsx`, `ui/src/providers/eeg-runtime.tsx`):
   - Rename the submit action when editing to "Request Plan Revision" and transition phase to `planner` (not `executor`) when feedback is provided.
   - Only show `❌ Rejected` on `PlanReviewCard` when the plan itself was rejected, not when an approved run later fails during execution or is cancelled.
-- [ ] (3) Fix Phase 2 real-time streaming and retry deduplication (`src/web/server.py`, `ui/src/providers/eeg-runtime.tsx`):
+- [x] (3) Fix Phase 2 real-time streaming and retry deduplication (`src/web/server.py`, `ui/src/providers/eeg-runtime.tsx`):
   - Stream node transitions (including `critic` phase start and `critic_verdict`) live instead of buffering all of `_run_graph_phase_2` until completion; update `active_run["phase"]` on node entry so `AgentProgressCallbackHandler.on_llm_start` reports Critic activity accurately.
   - Eliminate post-hoc index-0 replay of `code_block` and `plot` events that collides with monotonically indexed callback events and overwrites earlier retry outputs in the UI.
   - Preserve multiple `critic_verdict` cards across retries instead of overwriting the first verdict in place.
-- [ ] (4) Fix WebSocket lifecycle and protocol edge cases (`src/web/server.py`, `ui/src/lib/ws.ts`, `ui/src/providers/eeg-runtime.tsx`):
+- [x] (4) Fix WebSocket lifecycle and protocol edge cases (`src/web/server.py`, `ui/src/lib/ws.ts`, `ui/src/providers/eeg-runtime.tsx`):
   - Resolve custom run names in `/api/runs/{run_id}/stream` (via `resolve_run_id`) and pass `runState.run_id` from `eeg-runtime.tsx` so navigating to `/run/<custom-name>` of an active run connects cleanly.
   - Replay `event_log` before registering the socket in `run["websockets"]` (or lock/sequence-number events) to prevent duplicate/out-of-order delivery.
   - Broadcast the `cancelled` event *before* clearing `active_run = None` in `cancel_run` and WS `cancel` so all observers are notified.

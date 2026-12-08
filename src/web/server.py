@@ -14,6 +14,7 @@ Supports one active run at a time (single-session design).
 import ast
 import asyncio
 import hmac
+import inspect
 import json
 import logging
 import os
@@ -158,6 +159,8 @@ class AgentProgressCallbackHandler(BaseCallbackHandler):
             msg = "📋 Peeking into raw file headers to extract metadata..."
         elif name == "bids_inspector":
             msg = "📁 Inspecting BIDS dataset structure..."
+        elif name == "dataset_explorer":
+            msg = "📂 Exploring dataset directory..."
         elif name == "read_reference_run_file":
             msg = "📖 Reading reference run files for code consistency..."
         else:
@@ -245,6 +248,29 @@ class AgentProgressCallbackHandler(BaseCallbackHandler):
                 "phase": phase_str,
                 "message": "🌐 Web search completed.",
             })
+
+    def on_chain_start(
+        self,
+        serialized: dict[str, Any],
+        inputs: dict[str, Any],
+        *,
+        run_id: uuid.UUID,
+        **kwargs: Any,
+    ) -> None:
+        meta = kwargs.get("metadata") or {}
+        node_name = meta.get("langgraph_node") or (serialized or {}).get("name")
+        global active_run
+        if not active_run or active_run["run_id"] != self.run_id:
+            return
+        if node_name == "critic" and active_run.get("phase") != RunPhase.REVIEWING:
+            active_run["phase"] = RunPhase.REVIEWING
+            self._broadcast({
+                "type": "status",
+                "phase": RunPhase.REVIEWING.value,
+                "message": "🔍 Critic agent is reviewing the analysis and plots...",
+            })
+        elif node_name == "executor" and active_run.get("phase") != RunPhase.EXECUTING:
+            active_run["phase"] = RunPhase.EXECUTING
 
 # ---------------------------------------------------------------------------
 # Paths
@@ -630,6 +656,59 @@ async def list_runs(
     return JSONResponse(content={"runs": runs})
 
 
+async def _broadcast_to_run(run: dict, event: dict) -> None:
+    """Append a sequenced event to `run["event_log"]` and fan out to connected WebSockets."""
+    lock = run.setdefault("event_lock", asyncio.Lock())
+    async with lock:
+        seq = run.get("event_seq", 0) + 1
+        run["event_seq"] = seq
+        payload = {**event, "seq": seq}
+        run.setdefault("event_log", []).append(payload)
+        sockets = run.setdefault("websockets", set())
+        disconnected = set()
+        for ws in list(sockets):
+            try:
+                await ws.send_json(payload)
+            except Exception:
+                disconnected.add(ws)
+        sockets -= disconnected
+
+
+async def _close_run_websockets(run: dict, code: int = 1000) -> None:
+    """Close all WebSocket observers attached to `run`."""
+    sockets = run.setdefault("websockets", set())
+    for ws in list(sockets):
+        try:
+            res = ws.close(code=code)
+            if inspect.isawaitable(res):
+                await res
+        except Exception:
+            pass
+    sockets.clear()
+
+
+async def _cancel_active_run(run_id: str, reason: str = "Run cancelled by user.") -> Optional[str]:
+    """Cancel the active run (accepts run_id or run name), notify observers, and clear lock."""
+    global active_run
+    resolved_id = resolve_run_id(DB_PATH, run_id) or run_id
+    if not active_run or active_run["run_id"] != resolved_id:
+        return None
+
+    run = active_run
+    run["phase"] = RunPhase.FAILED
+    run["cancelled"] = True
+    await _broadcast_to_run(
+        run,
+        {"type": "cancelled", "thread_id": resolved_id, "message": reason},
+    )
+    await _close_run_websockets(run, code=1000)
+    if run.get("task"):
+        run["task"].cancel()
+    active_run = None
+    update_run_status(DB_PATH, resolved_id, RunPhase.FAILED.value)
+    return resolved_id
+
+
 async def run_execution_loop(run_id: str):
     """
     Background execution loop for the LangGraph workflow.
@@ -644,14 +723,7 @@ async def run_execution_loop(run_id: str):
     async def broadcast_event(event: dict):
         if not active_run or active_run["run_id"] != run_id:
             return
-        active_run["event_log"].append(event)
-        disconnected = set()
-        for ws in active_run["websockets"]:
-            try:
-                await ws.send_json(event)
-            except Exception:
-                disconnected.add(ws)
-        active_run["websockets"] -= disconnected
+        await _broadcast_to_run(run, event)
 
     try:
         # --- Phase 0: Metadata Ingestion ---
@@ -740,19 +812,24 @@ async def run_execution_loop(run_id: str):
             if hitl_decision is None:
                 # Client cancelled or disconnected
                 logger.info("Run %s: HITL cancelled by client.", run_id)
+                run["phase"] = RunPhase.FAILED
+                run["cancelled"] = True
                 update_run_status(DB_PATH, run_id, RunPhase.FAILED.value)
                 await broadcast_event(
-                    {"type": "status", "phase": "cancelled", "message": "Run cancelled."}
+                    {"type": "cancelled", "thread_id": run_id, "message": "Run cancelled."}
                 )
                 return
 
             if hitl_decision.get("decision") == "reject":
+                run["phase"] = RunPhase.FAILED
+                run["plan_rejected"] = True
                 update_run_status(DB_PATH, run_id, RunPhase.FAILED.value, is_approved=False)
                 await broadcast_event(
-                    {"type": "status", "phase": "planner", "message": "Run rejected by user."}
-                )
-                await broadcast_event(
-                    {"type": "completed", "thread_id": run_id}
+                    {
+                        "type": "rejected",
+                        "thread_id": run_id,
+                        "message": "Plan rejected by user.",
+                    }
                 )
                 return
 
@@ -788,7 +865,7 @@ async def run_execution_loop(run_id: str):
                 update_run_status(DB_PATH, run_id, RunPhase.EXECUTING.value, is_approved=True)
                 break
 
-        # --- Phase 3: Executor → Critic loop ---
+        # --- Phase 3: Executor → Critic loop (streamed live) ---
         await broadcast_event(
             {
                 "type": "status",
@@ -799,38 +876,56 @@ async def run_execution_loop(run_id: str):
         run["phase"] = RunPhase.EXECUTING
         update_run_status(DB_PATH, run_id, RunPhase.EXECUTING.value)
 
-        # Resume execution (stream None to continue from interrupt)
-        events = await asyncio.to_thread(
-            _run_graph_phase_2, graph_app, config
-        )
+        phase2_queue: asyncio.Queue = asyncio.Queue()
+        phase2_done = object()
+        critic_attempt = 0
 
-        # Send events
-        for node_name, node_data in events:
-            # Check if cancelled during execution
+        def on_phase2_event(node_name: str, node_data: dict) -> None:
+            if loop.is_running():
+                loop.call_soon_threadsafe(phase2_queue.put_nowait, (node_name, node_data))
+
+        def invoke_phase2() -> list[tuple[str, dict]]:
+            try:
+                sig = inspect.signature(_run_graph_phase_2)
+                if "on_event" in sig.parameters:
+                    return _run_graph_phase_2(graph_app, config, on_event=on_phase2_event)
+                return _run_graph_phase_2(graph_app, config)
+            finally:
+                if loop.is_running():
+                    loop.call_soon_threadsafe(phase2_queue.put_nowait, phase2_done)
+
+        async def handle_phase2_node(node_name: str, node_data: dict) -> bool:
+            nonlocal critic_attempt
             if not active_run or active_run["run_id"] != run_id:
                 logger.info("Run %s: Execution cancelled during executor/critic loop.", run_id)
-                return
+                return False
 
             if node_name == "executor":
+                run["phase"] = RunPhase.EXECUTING
                 update_run_status(DB_PATH, run_id, RunPhase.EXECUTING.value)
                 code_blocks = node_data.get("executed_code_blocks", [])
                 plots = node_data.get("generated_plots", [])
 
-                for idx, block in enumerate(code_blocks):
-                    await broadcast_event(
-                        {
-                            "type": "code_block",
-                            "index": idx,
-                            "code": block.get("code", ""),
-                            "logs": block.get("logs", ""),
-                            "error": block.get("error", False),
-                        }
-                    )
+                # Only emit executor blocks/plots as fallback if callbacks didn't stream them live
+                if cb.code_block_index == 0:
+                    for block in code_blocks:
+                        await broadcast_event(
+                            {
+                                "type": "code_block",
+                                "index": cb.code_block_index,
+                                "code": block.get("code", ""),
+                                "logs": block.get("logs", ""),
+                                "error": block.get("error", False),
+                            }
+                        )
+                        cb.code_block_index += 1
 
-                for idx, b64 in enumerate(plots):
-                    await broadcast_event(
-                        {"type": "plot", "index": idx, "base64": b64}
-                    )
+                if cb.plot_index == 0:
+                    for b64 in plots:
+                        await broadcast_event(
+                            {"type": "plot", "index": cb.plot_index, "base64": b64}
+                        )
+                        cb.plot_index += 1
 
                 await broadcast_event(
                     {
@@ -841,6 +936,7 @@ async def run_execution_loop(run_id: str):
                 )
 
             elif node_name == "critic":
+                critic_attempt += 1
                 feedback_text = node_data.get("critic_feedback", "")
                 is_approved = node_data.get("is_approved", False)
                 run["phase"] = RunPhase.REVIEWING
@@ -849,13 +945,14 @@ async def run_execution_loop(run_id: str):
                 await broadcast_event(
                     {
                         "type": "critic_verdict",
+                        "attempt": critic_attempt,
                         "approved": is_approved,
                         "feedback": feedback_text,
                     }
                 )
 
                 if not is_approved:
-                    # The graph may loop back to executor internally
+                    run["phase"] = RunPhase.EXECUTING
                     await broadcast_event(
                         {
                             "type": "status",
@@ -863,6 +960,31 @@ async def run_execution_loop(run_id: str):
                             "message": "Critic rejected. Executor is retrying...",
                         }
                     )
+
+            return True
+
+        phase2_task = asyncio.create_task(asyncio.to_thread(invoke_phase2))
+        streamed_count = 0
+        try:
+            while True:
+                item = await phase2_queue.get()
+                if item is phase2_done:
+                    break
+                streamed_count += 1
+                node_name, node_data = item
+                if not await handle_phase2_node(node_name, node_data):
+                    phase2_task.cancel()
+                    return
+            returned_events = await phase2_task
+        except asyncio.CancelledError:
+            phase2_task.cancel()
+            raise
+
+        # Fallback if _run_graph_phase_2 didn't invoke on_event (e.g. legacy 2-arg mock)
+        if streamed_count == 0 and returned_events:
+            for node_name, node_data in returned_events:
+                if not await handle_phase2_node(node_name, node_data):
+                    return
 
         # --- Phase 4: Finalize ---
         run["phase"] = RunPhase.COMPLETED
@@ -906,12 +1028,13 @@ async def run_execution_loop(run_id: str):
     except asyncio.CancelledError:
         logger.warning("Run %s background task was cancelled.", run_id)
         update_run_status(DB_PATH, run_id, RunPhase.FAILED.value)
-        try:
-            await broadcast_event(
-                {"type": "status", "phase": "cancelled", "message": "Run execution cancelled."}
-            )
-        except Exception:
-            pass
+        if not run.get("cancelled"):
+            try:
+                await broadcast_event(
+                    {"type": "cancelled", "thread_id": run_id, "message": "Run execution cancelled."}
+                )
+            except Exception:
+                pass
     except Exception as e:
         logger.error("Run %s failed: %s", run_id, e, exc_info=True)
         run["error"] = str(e)
@@ -921,6 +1044,10 @@ async def run_execution_loop(run_id: str):
         except Exception:
             pass
     finally:
+        try:
+            await _close_run_websockets(run, code=1000)
+        except Exception:
+            pass
         # Clear active run lock if this run is still the active one
         if active_run and active_run["run_id"] == run_id:
             active_run = None
@@ -1016,9 +1143,13 @@ async def create_run(req: CreateRunRequest):
         # Background task coordination
         "task": None,
         "event_log": [],
+        "event_lock": asyncio.Lock(),
+        "event_seq": 0,
         "websockets": set(),
         "hitl_event": asyncio.Event(),
         "hitl_decision": None,
+        "plan_rejected": False,
+        "cancelled": False,
         "error": None,
     }
 
@@ -1281,15 +1412,11 @@ async def get_run_plot(run_id: str, filename: str):
 
 @app.post("/api/runs/{run_id}/cancel")
 async def cancel_run(run_id: str):
-    """Cancel the active run (releases the single-session lock)."""
-    global active_run
-    if active_run and active_run["run_id"] == run_id:
-        logger.info("Cancelling active run: %s", run_id)
-        if active_run.get("task"):
-            active_run["task"].cancel()
-        active_run = None
-        update_run_status(DB_PATH, run_id, RunPhase.FAILED.value)
-        return JSONResponse(content={"status": "cancelled", "run_id": run_id})
+    """Cancel the active run (releases the single-session lock and notifies observers)."""
+    logger.info("Cancel requested for run: %s", run_id)
+    cancelled_id = await _cancel_active_run(run_id, reason="Run cancelled by user.")
+    if cancelled_id:
+        return JSONResponse(content={"status": "cancelled", "run_id": cancelled_id})
     raise HTTPException(status_code=404, detail="Run not found or not active.")
 
 
@@ -1336,34 +1463,35 @@ async def stream_run(websocket: WebSocket, run_id: str):
     WebSocket endpoint that attaches to the active background run and streams events.
 
     Protocol:
-    - Server → Client: JSON events (status, plan_ready, hitl_required, code_block, plot, critic_verdict, completed, error)
+    - Server → Client: JSON events (status, plan_ready, hitl_required, code_block, plot, critic_verdict, completed, rejected, cancelled, error)
     - Client → Server: JSON commands (hitl_response, cancel)
     """
-    global active_run
-
     await websocket.accept()
 
+    resolved_id = resolve_run_id(DB_PATH, run_id) or run_id
+
     # Validate that this run exists and is the active run
-    if not active_run or active_run["run_id"] != run_id:
+    if not active_run or active_run["run_id"] != resolved_id:
         await websocket.send_json(
             {"type": "error", "message": f"Run '{run_id}' is not active."}
         )
-        await websocket.close()
+        await websocket.close(code=1008)
         return
 
     run = active_run
+    lock = run.setdefault("event_lock", asyncio.Lock())
+    websockets_set = run.setdefault("websockets", set())
 
-    # Register this connection to receive broadcasts
-    run["websockets"].add(websocket)
-
-    # Replay all events recorded so far to bring the client up to date
-    for event in run["event_log"]:
-        await websocket.send_json(event)
+    # Replay prior events atomically before subscribing to live broadcasts
+    async with lock:
+        for event in list(run.get("event_log", [])):
+            await websocket.send_json(event)
+        websockets_set.add(websocket)
 
     try:
         while True:
             # If the run has finished and active_run cleared, exit the listener loop
-            if not active_run or active_run["run_id"] != run_id:
+            if not active_run or active_run["run_id"] != resolved_id:
                 break
 
             data = await websocket.receive_text()
@@ -1386,21 +1514,17 @@ async def stream_run(websocket: WebSocket, run_id: str):
                     )
             elif cmd_type == "cancel":
                 logger.info("Client requested run cancellation via WebSocket command.")
-                if run.get("task"):
-                    run["task"].cancel()
-                active_run = None
-                update_run_status(DB_PATH, run_id, RunPhase.FAILED.value)
+                await _cancel_active_run(resolved_id, reason="Run cancelled by client.")
                 break
             else:
                 await websocket.send_json(
                     {"type": "error", "message": f"Unknown command type: {cmd_type}"}
                 )
-    except WebSocketDisconnect:
-        logger.info("WebSocket observer disconnected from run %s.", run_id)
+    except (WebSocketDisconnect, RuntimeError):
+        logger.info("WebSocket observer disconnected from run %s.", resolved_id)
     finally:
         # Deregister the connection
-        if active_run and active_run["run_id"] == run_id:
-            run["websockets"].discard(websocket)
+        websockets_set.discard(websocket)
 
 
 # ---------------------------------------------------------------------------
@@ -1419,15 +1543,18 @@ def _run_graph_phase_1(graph_app, initial_state: dict | None, config: dict) -> N
         pass
 
 
-def _run_graph_phase_2(graph_app, config: dict) -> list[tuple[str, dict]]:
+def _run_graph_phase_2(graph_app, config: dict, on_event=None) -> list[tuple[str, dict]]:
     """
     Resume graph execution after HITL approval (stream(None, config)).
-    Collects all node events (executor, critic) and returns them.
+    Collects all node events (executor, critic) and optionally forwards each
+    node output live to `on_event(node_name, node_data)`.
     """
     events = []
     for event in graph_app.stream(None, config=config):
         for node_name, node_data in event.items():
             events.append((node_name, node_data))
+            if on_event is not None:
+                on_event(node_name, node_data)
     return events
 
 

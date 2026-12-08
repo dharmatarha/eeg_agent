@@ -2,7 +2,7 @@
  * WebSocket client for real-time graph execution streaming.
  *
  * Connects to the FastAPI bridge server and dispatches ServerEvent
- * objects to a callback. Supports sending ClientCommand messages
+ * objects to callbacks. Supports sending ClientCommand messages
  * for HITL responses and cancellation.
  */
 
@@ -11,10 +11,17 @@ import { getStreamUrl } from "./api";
 
 export type EventCallback = (event: ServerEvent) => void;
 
+export interface ConnectStreamCallbacks {
+  onEvent: EventCallback;
+  onOpen?: () => void;
+  onClose?: (event: CloseEvent) => void;
+  onError?: (error: Event) => void;
+}
+
 export interface WsClient {
   /** Send a command to the server (HITL response or cancel). */
   send: (command: ClientCommand) => void;
-  /** Close the WebSocket connection. */
+  /** Close the WebSocket connection cleanly (code 1000). */
   close: () => void;
   /** Whether the connection is currently open. */
   isConnected: () => boolean;
@@ -22,38 +29,34 @@ export interface WsClient {
 
 /**
  * Connect to the run's WebSocket stream.
- *
- * @param runId - The run/thread ID to stream.
- * @param onEvent - Callback invoked for each ServerEvent.
- * @param onClose - Optional callback when the connection closes.
- * @param onError - Optional callback for connection errors.
- * @returns A WsClient handle for sending commands and closing.
  */
 export function connectStream(
   runId: string,
-  onEvent: EventCallback,
-  onClose?: () => void,
-  onError?: (error: Event) => void
+  callbacks: ConnectStreamCallbacks
 ): WsClient {
   const url = getStreamUrl(runId);
   const ws = new WebSocket(url);
 
+  ws.onopen = () => {
+    callbacks.onOpen?.();
+  };
+
   ws.onmessage = (event) => {
     try {
       const data: ServerEvent = JSON.parse(event.data);
-      onEvent(data);
+      callbacks.onEvent(data);
     } catch (e) {
       console.error("[ws] Failed to parse server event:", e);
     }
   };
 
-  ws.onclose = () => {
-    onClose?.();
+  ws.onclose = (event) => {
+    callbacks.onClose?.(event);
   };
 
   ws.onerror = (event) => {
     console.error("[ws] WebSocket error:", event);
-    onError?.(event);
+    callbacks.onError?.(event);
   };
 
   return {
@@ -65,7 +68,12 @@ export function connectStream(
       }
     },
     close: () => {
-      ws.close();
+      if (
+        ws.readyState === WebSocket.OPEN ||
+        ws.readyState === WebSocket.CONNECTING
+      ) {
+        ws.close(1000, "Client closed stream");
+      }
     },
     isConnected: () => ws.readyState === WebSocket.OPEN,
   };

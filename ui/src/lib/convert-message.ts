@@ -118,6 +118,30 @@ export function convertMessage(message: EegMessage): ThreadMessageLike {
         metadata: { custom: { artifacts: meta.artifacts } },
       };
 
+    case "rejected":
+      return {
+        ...base,
+        role: "assistant" as const,
+        content: [
+          {
+            type: "text" as const,
+            text: `❌ ${message.content || "Plan rejected by user."}`,
+          },
+        ],
+      };
+
+    case "cancelled":
+      return {
+        ...base,
+        role: "assistant" as const,
+        content: [
+          {
+            type: "text" as const,
+            text: `⚠️ ${message.content || "Run cancelled."}`,
+          },
+        ],
+      };
+
     case "error":
       return {
         ...base,
