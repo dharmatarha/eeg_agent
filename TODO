@@ -1,0 +1,17 @@
+
+Runs, run ids, run history
+- [x] (1) Users should be able to give a name to a run, and refer to them with the names as well
+- [x] (2) Each past run should receive an auto-generated short summary. When clicking on a past run, the summary should be first thing shown to the user.
+- [x] (3) User (admin?) should be able to delete past runs. (Implemented with confirmation UI and optional `ADMIN_API_KEY` gate.)
+- [x] (4) Search capability for finding reference runs
+
+Final report
+- [x] (1) The primary displayed output should be only the "real" final report, with the summary of the results. The full, detailed summary including the retrieved chunks, the initial ask, etc. should be displayed in a separate part, only after the final summary.
+
+Sandbox
+- [ ] (1) Make freesurfer available for the executor agent in the sandbox.
+- [ ] (2) Check if the executor agent is aware of the various tools available in the sandbox.
+- [ ] (3) Check if the executor is aware of the memory limitations of the sandbox
+
+LLM
+- [ ] (1) Add support for Deepseek models and Qwen3.6 models if there is supported provider for them

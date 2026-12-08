@@ -297,12 +297,32 @@ class TestRunReport:
     """Tests for GET /api/runs/{run_id}/report."""
 
     def test_returns_report_content(self, client, output_dir):
-        """Returns the report markdown content."""
+        """Returns report alongside split primary_report and audit_details."""
         response = client.get("/api/runs/run_20260701_120000_abc12345/report")
         assert response.status_code == 200
 
         data = response.json()
         assert "# Test Report" in data["report"]
+        assert "# Test Report" in data["primary_report"]
+        assert data["audit_details"] == ""
+
+    def test_splits_legacy_report_content(self, client, output_dir):
+        """Legacy final_report.md is split cleanly into primary_report and audit_details."""
+        run_id = "run_20260701_120000_abc12345"
+        (output_dir / run_id / "final_report.md").write_text(
+            "# Final Analysis Report\n\n"
+            "## 1. User Directive & Raw Metadata\nDirective: Analyze ERPs\n\n"
+            "## 4. Code Execution Trace\n`print('hi')`\n\n"
+            "## 5. Critic Feedback & Quality Assurance\nAPPROVE\n\n"
+            "## 6. Visual Artifacts\n![plot_1.png](plot_1.png)\n"
+        )
+        response = client.get(f"/api/runs/{run_id}/report")
+        assert response.status_code == 200
+        data = response.json()
+        assert "## 5. Critic Feedback" in data["primary_report"]
+        assert "Directive: Analyze ERPs" not in data["primary_report"]
+        assert "## Detailed Audit & Provenance" in data["audit_details"]
+        assert "Directive: Analyze ERPs" in data["audit_details"]
 
     def test_404_for_missing_report(self, client):
         """Returns 404 for a run without a report."""
@@ -338,21 +358,140 @@ class TestRunPlots:
 
 
 class TestCancelRun:
-    """Tests for DELETE /api/runs/{run_id}."""
+    """Tests for POST /api/runs/{run_id}/cancel."""
 
     def test_cancels_active_run(self, client):
         """Cancelling the active run clears the lock and cancels the task."""
         mock_task = MagicMock()
         with patch("src.web.server.active_run", {"run_id": "active_run_123", "task": mock_task}):
-            response = client.delete("/api/runs/active_run_123")
+            response = client.post("/api/runs/active_run_123/cancel")
             assert response.status_code == 200
             assert response.json()["status"] == "cancelled"
             mock_task.cancel.assert_called_once()
 
     def test_404_for_inactive_run(self, client):
         """Returns 404 when trying to cancel a non-active run."""
-        response = client.delete("/api/runs/nonexistent_run")
+        response = client.post("/api/runs/nonexistent_run/cancel")
         assert response.status_code == 404
+
+
+class TestDeleteRun:
+    """Tests for DELETE /api/runs/{run_id}."""
+
+    def test_deletes_past_run_and_artifacts(self, client, output_dir):
+        """Deleting a past run removes DB row and output directory."""
+        run_id = "run_20260701_120000_abc12345"
+        assert (output_dir / run_id).is_dir()
+
+        response = client.delete(f"/api/runs/{run_id}")
+        assert response.status_code == 200
+        assert response.json() == {"status": "deleted", "run_id": run_id}
+        assert not (output_dir / run_id).exists()
+
+        runs = client.get("/api/runs").json()["runs"]
+        assert all(r["run_id"] != run_id for r in runs)
+
+    def test_rejects_deleting_active_run(self, client):
+        """Returns 409 when attempting to delete the active run."""
+        with patch("src.web.server.active_run", {"run_id": "active_run_123"}):
+            response = client.delete("/api/runs/active_run_123")
+            assert response.status_code == 409
+
+    def test_404_for_missing_run(self, client):
+        """Returns 404 when deleting a run that does not exist."""
+        response = client.delete("/api/runs/does_not_exist")
+        assert response.status_code == 404
+
+    def test_admin_key_gate_when_configured(self, client, output_dir, monkeypatch):
+        """Requires X-Admin-Key when ADMIN_API_KEY env var is set."""
+        monkeypatch.setenv("ADMIN_API_KEY", "secret-admin-key")
+        assert client.get("/api/config/auth").json()["delete_requires_admin_key"] is True
+
+        run_id = "run_20260701_120000_abc12345"
+        resp_forbidden = client.delete(f"/api/runs/{run_id}")
+        assert resp_forbidden.status_code == 403
+
+        resp_wrong = client.delete(f"/api/runs/{run_id}", headers={"X-Admin-Key": "wrong"})
+        assert resp_wrong.status_code == 403
+
+        resp_ok = client.delete(f"/api/runs/{run_id}", headers={"X-Admin-Key": "secret-admin-key"})
+        assert resp_ok.status_code == 200
+
+
+class TestRunNamesSummariesAndSearch:
+    """Tests for run naming, summary endpoints, and search filtering."""
+
+    def test_create_run_with_name_and_duplicate_conflict(self, client):
+        import src.web.server as server
+
+        server.active_run = None
+        resp = client.post(
+            "/api/runs",
+            json={
+                "data_path": "sample.fif",
+                "directive": "Filter at 40Hz",
+                "name": "sample-lowpass",
+            },
+        )
+        assert resp.status_code == 200
+        data = resp.json()
+        assert data["name"] == "sample-lowpass"
+
+        if server.active_run and server.active_run["task"]:
+            server.active_run["task"].cancel()
+        server.active_run = None
+
+        dup = client.post(
+            "/api/runs",
+            json={
+                "data_path": "sample.fif",
+                "directive": "Another run",
+                "name": "SAMPLE-LOWPASS",
+            },
+        )
+        assert dup.status_code == 409
+
+    def test_rename_search_and_reference_by_name(self, client, output_dir):
+        import src.web.server as server
+
+        run_id = "run_20260701_120000_abc12345"
+        rename_resp = client.patch(f"/api/runs/{run_id}", json={"name": "erp-baseline"})
+        assert rename_resp.status_code == 200
+        assert rename_resp.json()["name"] == "erp-baseline"
+
+        # Verify search by name
+        search_resp = client.get("/api/runs", params={"q": "erp-baseline", "approved_only": True})
+        assert search_resp.status_code == 200
+        assert [r["run_id"] for r in search_resp.json()["runs"]] == [run_id]
+
+        # Verify state lookup works by run name and includes name + summary
+        state_resp = client.get("/api/runs/erp-baseline/state")
+        assert state_resp.status_code == 200
+        state_data = state_resp.json()
+        assert state_data["run_id"] == run_id
+        assert state_data["name"] == "erp-baseline"
+        assert state_data["summary"]
+
+        # Verify summary regeneration endpoint
+        with patch("src.web.server.generate_run_summary", return_value="Updated LLM summary."):
+            sum_resp = client.post("/api/runs/erp-baseline/summary")
+        assert sum_resp.status_code == 200
+        assert sum_resp.json()["summary"] == "Updated LLM summary."
+
+        # Verify reference_run_id can be passed by run name
+        server.active_run = None
+        create_ref = client.post(
+            "/api/runs",
+            json={
+                "data_path": "sample.fif",
+                "directive": "Follow up run",
+                "reference_run_id": "erp-baseline",
+            },
+        )
+        assert create_ref.status_code == 200
+        if server.active_run and server.active_run["task"]:
+            server.active_run["task"].cancel()
+        server.active_run = None
 
 
 class TestRunState:
@@ -564,6 +703,107 @@ class TestBackgroundExecution:
             error_event = next(call.args[0] for call in mock_ws.send_json.call_args_list if call.args[0]["type"] == "error")
             assert "Disk read error" in error_event["message"]
 
+
+
+class TestAgentProgressCallbackHandler:
+    """Tests for AgentProgressCallbackHandler tool input/output parsing."""
+
+    @pytest.mark.asyncio
+    async def test_on_tool_end_with_tool_message_and_single_quoted_input(self):
+        import uuid
+        from langchain_core.messages import ToolMessage
+        from src.web.server import AgentProgressCallbackHandler
+
+        events = []
+
+        async def broadcast(event):
+            events.append(event)
+
+        loop = asyncio.get_running_loop()
+        cb = AgentProgressCallbackHandler("run_cb_1", loop, broadcast)
+
+        tool_run_id = uuid.uuid4()
+        cb.on_tool_start(
+            {"name": "stateful_jupyter_exec"},
+            "{'code_string': 'print(1)'}",
+            run_id=tool_run_id,
+        )
+        msg = ToolMessage(
+            content=json.dumps({"logs": "1\n", "error": False, "images": ["img_b64"]}),
+            tool_call_id="tc1",
+        )
+        cb.on_tool_end(msg, run_id=tool_run_id)
+        for _ in range(5):
+            await asyncio.sleep(0)
+
+        code_ev = next(e for e in events if e["type"] == "code_block")
+        assert code_ev["code"] == "print(1)"
+        assert code_ev["logs"] == "1\n"
+        assert code_ev["error"] is False
+
+        plot_ev = next(e for e in events if e["type"] == "plot")
+        assert plot_ev["base64"] == "img_b64"
+
+    @pytest.mark.asyncio
+    async def test_on_tool_end_with_raw_json_output_and_json_input(self):
+        import uuid
+        from src.web.server import AgentProgressCallbackHandler
+
+        events = []
+
+        async def broadcast(event):
+            events.append(event)
+
+        loop = asyncio.get_running_loop()
+        cb = AgentProgressCallbackHandler("run_cb_2", loop, broadcast)
+
+        tool_run_id = uuid.uuid4()
+        cb.on_tool_start(
+            {"name": "stateful_jupyter_exec"},
+            json.dumps({"code_string": "x = 2"}),
+            run_id=tool_run_id,
+        )
+        cb.on_tool_end(
+            json.dumps({"logs": "ok", "error": False, "images": []}),
+            run_id=tool_run_id,
+        )
+        for _ in range(5):
+            await asyncio.sleep(0)
+
+        code_ev = next(e for e in events if e["type"] == "code_block")
+        assert code_ev["code"] == "x = 2"
+        assert code_ev["logs"] == "ok"
+
+    @pytest.mark.asyncio
+    async def test_on_tool_start_parses_single_quoted_query_and_inputs_kwarg(self):
+        import uuid
+        from src.web.server import AgentProgressCallbackHandler
+
+        events = []
+
+        async def broadcast(event):
+            events.append(event)
+
+        loop = asyncio.get_running_loop()
+        cb = AgentProgressCallbackHandler("run_cb_3", loop, broadcast)
+
+        cb.on_tool_start(
+            {"name": "scientific_rag"},
+            "{'query': 'N400 filter'}",
+            run_id=uuid.uuid4(),
+        )
+        cb.on_tool_start(
+            {"name": "web_search"},
+            "{}",
+            run_id=uuid.uuid4(),
+            inputs={"query": "mne epochs"},
+        )
+        for _ in range(5):
+            await asyncio.sleep(0)
+
+        messages = [e["message"] for e in events if e["type"] == "status"]
+        assert any("'N400 filter'" in m for m in messages)
+        assert any("'mne epochs'" in m for m in messages)
 
 
 # AsyncMock helper for Python < 3.8 or custom mock setups

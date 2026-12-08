@@ -10,8 +10,35 @@ def _get_connection(db_path: str) -> sqlite3.Connection:
     """Return a database connection."""
     return sqlite3.connect(db_path, check_same_thread=False)
 
+def _normalize_name(name: Optional[str]) -> Optional[str]:
+    """Strip whitespace from a run name and normalize empty strings to None."""
+    if name is None:
+        return None
+    cleaned = name.strip()
+    return cleaned if cleaned else None
+
+
+def _row_to_run_dict(row: tuple) -> Dict[str, Any]:
+    """Convert a runs_index SELECT row into a dictionary."""
+    approved_val = row[4]
+    is_approved = None
+    if approved_val is not None:
+        is_approved = True if approved_val == 1 else False
+
+    return {
+        "run_id": row[0],
+        "timestamp": row[1],
+        "directive": row[2],
+        "status": row[3],
+        "is_approved": is_approved,
+        "data_path": row[5],
+        "name": row[6] if len(row) > 6 else None,
+        "summary": row[7] if len(row) > 7 else None,
+    }
+
+
 def init_db(db_path: str) -> None:
-    """Initialize the runs index database and create schema if needed."""
+    """Initialize the runs index database, run schema migrations, and create indexes."""
     db_dir = os.path.dirname(os.path.abspath(db_path))
     os.makedirs(db_dir, exist_ok=True)
     
@@ -23,9 +50,25 @@ def init_db(db_path: str) -> None:
                 directive TEXT NOT NULL,
                 status TEXT NOT NULL,
                 is_approved INTEGER, -- NULL, 0 (False), or 1 (True)
-                data_path TEXT NOT NULL
+                data_path TEXT NOT NULL,
+                name TEXT,
+                summary TEXT
             )
         """)
+        existing_cols = {
+            row[1] for row in conn.execute("PRAGMA table_info(runs_index)").fetchall()
+        }
+        if "name" not in existing_cols:
+            conn.execute("ALTER TABLE runs_index ADD COLUMN name TEXT")
+        if "summary" not in existing_cols:
+            conn.execute("ALTER TABLE runs_index ADD COLUMN summary TEXT")
+        conn.execute(
+            """
+            CREATE UNIQUE INDEX IF NOT EXISTS idx_runs_name_unique
+            ON runs_index(lower(name))
+            WHERE name IS NOT NULL AND name != ''
+            """
+        )
         logger.info("Database schema initialized at %s", db_path)
 
 def insert_run(
@@ -35,21 +78,24 @@ def insert_run(
     directive: str,
     status: str,
     is_approved: Optional[bool],
-    data_path: str
+    data_path: str,
+    name: Optional[str] = None,
+    summary: Optional[str] = None,
 ) -> None:
     """Insert a new run record into the database."""
     approved_val = None
     if is_approved is not None:
         approved_val = 1 if is_approved else 0
+    clean_name = _normalize_name(name)
         
     with _get_connection(db_path) as conn:
         conn.execute(
             """
             INSERT OR REPLACE INTO runs_index 
-            (run_id, timestamp, directive, status, is_approved, data_path)
-            VALUES (?, ?, ?, ?, ?, ?)
+            (run_id, timestamp, directive, status, is_approved, data_path, name, summary)
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?)
             """,
-            (run_id, timestamp, directive, status, approved_val, data_path)
+            (run_id, timestamp, directive, status, approved_val, data_path, clean_name, summary)
         )
         logger.info("Inserted/updated run %s into index with status: %s", run_id, status)
 
@@ -74,61 +120,140 @@ def update_run_status(
             )
         logger.info("Updated run %s status to: %s", run_id, status)
 
-def list_runs(db_path: str) -> List[Dict[str, Any]]:
-    """Retrieve all runs from the database sorted by timestamp descending."""
-    runs = []
+
+def resolve_run_id(db_path: str, identifier: str) -> Optional[str]:
+    """Resolve either an exact run_id or a case-insensitive run name to a run_id."""
+    ident = (identifier or "").strip()
+    if not ident:
+        return None
+    try:
+        with _get_connection(db_path) as conn:
+            row = conn.execute(
+                "SELECT run_id FROM runs_index WHERE run_id = ?",
+                (ident,),
+            ).fetchone()
+            if row:
+                return row[0]
+            row = conn.execute(
+                "SELECT run_id FROM runs_index WHERE lower(name) = lower(?) AND name IS NOT NULL AND name != ''",
+                (ident,),
+            ).fetchone()
+            return row[0] if row else None
+    except sqlite3.OperationalError as e:
+        logger.error("Failed to resolve run identifier '%s': %s", ident, e)
+        return None
+
+
+def update_run_name(db_path: str, run_id: str, name: Optional[str]) -> bool:
+    """Update a run's human-readable name. Raises ValueError if name is already in use."""
+    clean_name = _normalize_name(name)
     try:
         with _get_connection(db_path) as conn:
             cursor = conn.execute(
-                "SELECT run_id, timestamp, directive, status, is_approved, data_path FROM runs_index ORDER BY timestamp DESC"
+                "UPDATE runs_index SET name = ? WHERE run_id = ?",
+                (clean_name, run_id),
             )
+            return (cursor.rowcount or 0) > 0
+    except sqlite3.IntegrityError as e:
+        raise ValueError(f"Run name '{clean_name}' already exists.") from e
+
+
+def update_run_summary(db_path: str, run_id: str, summary: Optional[str]) -> bool:
+    """Update a run's short summary in runs_index."""
+    with _get_connection(db_path) as conn:
+        cursor = conn.execute(
+            "UPDATE runs_index SET summary = ? WHERE run_id = ?",
+            (summary, run_id),
+        )
+        return (cursor.rowcount or 0) > 0
+
+
+def search_runs(
+    db_path: str,
+    q: Optional[str] = None,
+    status: Optional[str] = None,
+    approved_only: bool = False,
+) -> List[Dict[str, Any]]:
+    """Query runs_index with optional multi-token search and status/approval filters."""
+    clauses: List[str] = []
+    params: List[Any] = []
+
+    if q and q.strip():
+        for token in q.strip().lower().split():
+            like_val = f"%{token}%"
+            clauses.append(
+                "("
+                "lower(run_id) LIKE ? OR "
+                "lower(COALESCE(name, '')) LIKE ? OR "
+                "lower(directive) LIKE ? OR "
+                "lower(COALESCE(summary, '')) LIKE ? OR "
+                "lower(data_path) LIKE ?"
+                ")"
+            )
+            params.extend([like_val] * 5)
+
+    if status and status.strip():
+        clauses.append("status = ?")
+        params.append(status.strip())
+
+    if approved_only:
+        clauses.append("is_approved = 1")
+
+    sql = (
+        "SELECT run_id, timestamp, directive, status, is_approved, data_path, name, summary "
+        "FROM runs_index"
+    )
+    if clauses:
+        sql += " WHERE " + " AND ".join(clauses)
+    sql += " ORDER BY timestamp DESC"
+
+    runs: List[Dict[str, Any]] = []
+    try:
+        with _get_connection(db_path) as conn:
+            cursor = conn.execute(sql, params)
             for row in cursor.fetchall():
-                approved_val = row[4]
-                is_approved = None
-                if approved_val is not None:
-                    is_approved = True if approved_val == 1 else False
-                    
-                runs.append({
-                    "run_id": row[0],
-                    "timestamp": row[1],
-                    "directive": row[2],
-                    "status": row[3],
-                    "is_approved": is_approved,
-                    "data_path": row[5]
-                })
+                runs.append(_row_to_run_dict(row))
     except sqlite3.OperationalError as e:
-        logger.error("Failed to query runs_index: %s", e)
+        logger.error("Failed to search runs_index: %s", e)
     return runs
+
+
+def list_runs(db_path: str) -> List[Dict[str, Any]]:
+    """Retrieve all runs from the database sorted by timestamp descending."""
+    return search_runs(db_path)
+
 
 def get_run_by_id(db_path: str, run_id: str) -> Optional[Dict[str, Any]]:
     """Retrieve a single run record by its ID, or None if not found."""
     try:
         with _get_connection(db_path) as conn:
             cursor = conn.execute(
-                "SELECT run_id, timestamp, directive, status, is_approved, data_path "
+                "SELECT run_id, timestamp, directive, status, is_approved, data_path, name, summary "
                 "FROM runs_index WHERE run_id = ?",
                 (run_id,)
             )
             row = cursor.fetchone()
             if row is None:
                 return None
-
-            approved_val = row[4]
-            is_approved = None
-            if approved_val is not None:
-                is_approved = True if approved_val == 1 else False
-
-            return {
-                "run_id": row[0],
-                "timestamp": row[1],
-                "directive": row[2],
-                "status": row[3],
-                "is_approved": is_approved,
-                "data_path": row[5],
-            }
+            return _row_to_run_dict(row)
     except sqlite3.OperationalError as e:
         logger.error("Failed to query run %s: %s", run_id, e)
         return None
+
+
+def delete_run(db_path: str, run_id: str) -> bool:
+    """Delete a run from runs_index and clean up associated LangGraph checkpoint rows."""
+    with _get_connection(db_path) as conn:
+        cursor = conn.execute("DELETE FROM runs_index WHERE run_id = ?", (run_id,))
+        deleted = (cursor.rowcount or 0) > 0
+        for table in ("checkpoints", "writes"):
+            try:
+                conn.execute(f"DELETE FROM {table} WHERE thread_id = ?", (run_id,))
+            except sqlite3.OperationalError:
+                pass
+        if deleted:
+            logger.info("Deleted run %s from database index.", run_id)
+        return deleted
 
 
 def sync_past_runs(db_path: str, output_dir: str) -> None:
@@ -169,6 +294,8 @@ def sync_past_runs(db_path: str, output_dir: str) -> None:
                 directive = mem.get("user_directive", "")
                 is_approved = mem.get("is_approved", True)
                 data_path = mem.get("data_path", "")
+                name = mem.get("name")
+                summary = mem.get("summary")
                 
                 # Check status: default to completed
                 status = "completed"
@@ -182,7 +309,9 @@ def sync_past_runs(db_path: str, output_dir: str) -> None:
                     directive=directive,
                     status=status,
                     is_approved=is_approved,
-                    data_path=data_path
+                    data_path=data_path,
+                    name=name,
+                    summary=summary,
                 )
                 sync_count += 1
             except Exception as e:
@@ -190,3 +319,19 @@ def sync_past_runs(db_path: str, output_dir: str) -> None:
                 
     if sync_count > 0:
         logger.info("Successfully synchronized %d past runs to the database index.", sync_count)
+
+
+def mark_interrupted_runs(db_path: str) -> int:
+    """Mark any non-terminal runs in runs_index as failed on startup."""
+    try:
+        with _get_connection(db_path) as conn:
+            cursor = conn.execute(
+                "UPDATE runs_index SET status = 'failed' WHERE status NOT IN ('completed', 'failed')"
+            )
+            count = cursor.rowcount if cursor.rowcount is not None else 0
+            if count > 0:
+                logger.warning("Marked %d interrupted run(s) as failed on startup.", count)
+            return count
+    except sqlite3.OperationalError as e:
+        logger.error("Failed to reconcile interrupted runs: %s", e)
+        return 0

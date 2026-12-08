@@ -12,7 +12,7 @@ The EEG-ADK Multi-Agent System loads settings from `config.json` at the root of 
 | `vllm_api_key` | `string` | `"EMPTY"` | API authorization token for the vLLM instance. |
 | `vllm_model` | `string` | `"mistralai/Mixtral-8x7B-Instruct-v0.1"` | Model name targeted on the vLLM API server. |
 | `vlm_model` | `string` | `"llava-hf/llava-1.5-7b-hf"` | Vision-Language Model name (VLM) for the Critic agent. |
-| `embedding_provider` | `string` | `"vllm"` | Choices: `"gemini"` or `"vllm"`. Sets the provider for text embedding calculations. |
+| `embedding_provider` | `string` | `"vllm"` | Choices: `"gemini"`, `"local"` (HuggingFace), or `"vllm"`. Sets the provider for text embedding calculations. |
 | `embedding_model` | `string` | `"BAAI/bge-small-en-v1.5"` | Embedding model identifier used for RAG database indexing and searches. |
 
 ---
@@ -48,6 +48,7 @@ Controls the chunking parameters for populating the ChromaDB vector collections 
 * `gateway_url` (default: `"http://localhost:8888"`): Address of the Jupyter Gateway service.
 * `ws_gateway_url` (default: `"ws://localhost:8888"`): WebSocket address of the Jupyter Gateway.
 * `jupyter_token` (default: `"eeg_adk_sandbox_token"`): Token to authorize commands to the Jupyter Gateway.
+* `timeout` (default: `300.0`): Execution timeout in seconds per sandbox code block (overridden by `SANDBOX_TIMEOUT`).
 
 ---
 
@@ -57,3 +58,21 @@ Controls the chunking parameters for populating the ChromaDB vector collections 
   * `temperature` (default: `0.0`): LLM sampling temperature for plan proposals.
 * **`executor`**
   * `max_retries` (default: `5`): Maximum retry count for self-debugging loops.
+
+---
+
+## Environment Variables
+
+Environment variables override values in `config.json` and control runtime paths and optional security gates:
+
+| Variable | Description |
+| :--- | :--- |
+| `GOOGLE_API_KEY` | API key for Gemini LLM and embedding calls. |
+| `EEG_DATA_DIR` | Host/container directory containing EEG datasets (default: `./data`). |
+| `ADMIN_API_KEY` | Optional secret; when set, `DELETE /api/runs/{run_id}` requires a matching `X-Admin-Key` header. |
+| `LLM_PROVIDER` | Overrides `llm_provider` (`"gemini"` or `"vllm"`). |
+| `EMBEDDING_PROVIDER` | Overrides `embedding_provider` (`"gemini"`, `"local"`, or `"vllm"`). |
+| `GATEWAY_URL` | Overrides `sandbox.gateway_url`. |
+| `WS_GATEWAY_URL` | Overrides `sandbox.ws_gateway_url`. |
+| `JUPYTER_TOKEN` | Overrides `sandbox.jupyter_token`. |
+| `SANDBOX_TIMEOUT` | Overrides `sandbox.timeout` in seconds. |

@@ -2,8 +2,16 @@ import json
 import pytest
 from unittest.mock import patch, MagicMock
 import websocket
+import src.tools.jupyter_exec as jupyter_exec_mod
 from src.tools.jupyter_exec import get_or_create_kernel, stateful_jupyter_exec
 import urllib.error
+
+
+@pytest.fixture(autouse=True)
+def reset_cached_kernel():
+    jupyter_exec_mod.kernel_id = None
+    yield
+    jupyter_exec_mod.kernel_id = None
 
 @patch("urllib.request.urlopen")
 def test_get_or_create_kernel_existing(mock_urlopen):
@@ -125,4 +133,59 @@ def test_stateful_jupyter_exec_timeout(mock_get_config, mock_create_connection, 
         
         assert "timed out" in result["logs"]
         assert result["error"] is True
+
+
+@patch("urllib.request.urlopen")
+def test_get_or_create_kernel_reuses_cached_when_list_forbidden(mock_urlopen):
+    jupyter_exec_mod.kernel_id = "cached-kernel-789"
+
+    def side_effect(req, *args, **kwargs):
+        url = req.full_url
+        if url.endswith("/api/kernels/cached-kernel-789"):
+            resp = MagicMock()
+            resp.read.return_value = json.dumps({"id": "cached-kernel-789"}).encode("utf-8")
+            resp.__enter__.return_value = resp
+            return resp
+        raise urllib.error.HTTPError(url, 403, "Forbidden", {}, None)
+
+    mock_urlopen.side_effect = side_effect
+
+    kid = get_or_create_kernel()
+    assert kid == "cached-kernel-789"
+    assert mock_urlopen.call_count == 1
+
+
+@patch("urllib.request.urlopen")
+def test_get_or_create_kernel_resets_dead_cached_kernel(mock_urlopen):
+    jupyter_exec_mod.kernel_id = "dead-kernel-000"
+
+    def side_effect(req, *args, **kwargs):
+        url = req.full_url
+        if url.endswith("/api/kernels/dead-kernel-000"):
+            raise urllib.error.HTTPError(url, 404, "Not Found", {}, None)
+        if req.get_method() == "GET" and url.endswith("/api/kernels"):
+            raise urllib.error.HTTPError(url, 403, "Forbidden", {}, None)
+        resp = MagicMock()
+        resp.read.return_value = json.dumps({"id": "fresh-kernel-111"}).encode("utf-8")
+        resp.__enter__.return_value = resp
+        return resp
+
+    mock_urlopen.side_effect = side_effect
+
+    kid = get_or_create_kernel()
+    assert kid == "fresh-kernel-111"
+    assert jupyter_exec_mod.kernel_id == "fresh-kernel-111"
+
+
+@patch("src.tools.jupyter_exec.get_or_create_kernel")
+@patch("websocket.create_connection")
+def test_stateful_jupyter_exec_resets_kernel_on_ws_failure(mock_create_connection, mock_get_kernel):
+    jupyter_exec_mod.kernel_id = "stale-kernel-id"
+    mock_get_kernel.return_value = "stale-kernel-id"
+    mock_create_connection.side_effect = RuntimeError("Connection refused")
+
+    result = json.loads(stateful_jupyter_exec.invoke("print(1)"))
+    assert result["error"] is True
+    assert "WebSocket connection failed" in result["logs"]
+    assert jupyter_exec_mod.kernel_id is None
 

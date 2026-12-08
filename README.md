@@ -38,17 +38,16 @@ graph TD
 
 ### 1. Agents
 * **Planner:** Parses user directives and generates an MNE-Python processing plan. It utilizes the **Dataset Explorer**, **Metadata Extractor**, or **BIDS Inspector** to extract dataset info, channels, and triggers. It references the **Scientific RAG** tool to lookup processing parameters from neuroimaging papers and textbooks.
-* **Executor:** Generates and executes Python code matching the approved plan. It runs the code inside the **Sandbox** container (via Jupyter Kernel Gateway). It uses memory-safe options (`preload=False`, `gc.collect()`, `plt.close('all')`) to manage memory. In case of errors, it retries up to 5 times using error tracebacks and RAG or Web Search (DuckDuckGo).
+* **Executor:** Generates and executes Python code matching the approved plan. It runs the code inside the **Sandbox** container (via Jupyter Kernel Gateway with persistent kernel reuse). It uses memory-safe options (`preload=False`, `gc.collect()`, `plt.close('all')`) to manage memory. In case of errors, it retries up to 5 times using error tracebacks and RAG or Web Search (DuckDuckGo via `ddgs`).
 * **Critic:** A Vision-Language Model (VLM) that audits code correctness, memory constraints, and output plots (checking for artifacts and signal quality). It approves the output or rejects it back to the Executor with feedback.
 
 ### 2. Interfaces
-* **FastAPI Backend Server (`src/web/server.py`):** Serves API endpoints for file browsing, session creation, and state updates. It streams logs and plots to the client via WebSockets and handles plan approvals. It uses a local SQLite database (`logs/checkpoints.sqlite`) to maintain a fast queryable index of active/completed runs and LangGraph checkpoint states to enable session hydration.
+* **FastAPI Backend Server (`src/web/server.py`):** Serves REST endpoints for file browsing, run creation, run naming/renaming (`PATCH /api/runs/{run_id}`), run search (`GET /api/runs?q=...`), on-demand summary regeneration (`POST /api/runs/{run_id}/summary`), active-run cancellation (`POST /api/runs/{run_id}/cancel`), and permanent deletion (`DELETE /api/runs/{run_id}`, optionally gated by `ADMIN_API_KEY`). It streams logs and plots via WebSockets, maintains `logs/checkpoints.sqlite` (`runs_index` + LangGraph checkpoints), and reconciles interrupted runs on startup.
 * **Next.js UI (`ui/`):** A web-based workspace. Powered by `assistant-ui`, it provides:
-  * A file browser matching the mounted data folder.
-  * A chat interface to start runs and display agent logs, errors, and plots.
-  * Interactive cards to review, approve, or request revisions to the Planner's plan.
-  * A sidebar showing **Active Runs** (with live phase badges) and **Past Runs**, allowing users to navigate away and return to running pipelines.
-  * Dropdown selector for referencing past completed runs in new analyses.
+  * A file browser matching the mounted data folder, optional custom **Run Name** input, and a **searchable Reference Run** picker.
+  * A central tabbed workspace with **Summary** (shown first for finished runs with an auto-generated short summary), **Chat & Planning**, **Code Execution**, **Generated Plots**, and **Final Report** (displaying the concise primary report first and a collapsible **Detailed Audit & Provenance** appendix underneath).
+  * Interactive **Plan Review** cards to approve or request revisions to the Planner's plan.
+  * A searchable sidebar showing **Active Runs** (with live phase badges) and **Past Runs** (displaying run names, summaries, and delete confirmation).
 
 ---
 
@@ -177,13 +176,15 @@ The system relies on an offline Chroma DB instance populated with academic paper
 ## Setup & Installation
 
 ### A. Run via Docker Compose (Recommended)
-This method launches all services together using containerized environments. It automatically mounts `./data` (read-only), `./output` (read-write), `./logs` (read-write), and `./chroma_data` (read-write).
+This method launches all services together using containerized environments. It automatically mounts `./data` (read-only), `./output` (read-write), `./logs` (read-write), and `./chroma_data` (read-write, shared by both `backend` and `chromadb`). The sandbox runs Jupyter Kernel Gateway with `--KernelGatewayApp.list_kernels=True` so execution kernels persist across steps.
 
 1. **Configure Environment Variables**:
    Create a `.env` file in the root directory:
    ```env
    GOOGLE_API_KEY=your_gemini_api_key_here
    EEG_DATA_DIR=./data
+   # Optional: require X-Admin-Key header for DELETE /api/runs/{run_id}
+   # ADMIN_API_KEY=your_admin_secret
    ```
 2. **Start Services**:
    Execute the boot command from the root directory:
@@ -241,17 +242,17 @@ You can fine-tune LLM backends (Gemini vs. vLLM), embeddings, sandbox connection
 ### Web Interface
 1. Navigate to [http://localhost:3000](http://localhost:3000).
 2. Select your file/directory in the file browser.
-3. Write your analysis directive (e.g. *"Realign recordings to start/stop triggers and calculate average frequency spectra"*).
-4. Select a past Run ID to reference if needed, and click **Start Analysis**.
+3. Optionally enter a custom **Run Name**, write your analysis directive (e.g. *"Realign recordings to start/stop triggers and calculate average frequency spectra"*), and use the searchable **Reference Run** picker if building on a past run.
+4. Click **Start Analysis**.
 5. When the plan is ready, review it in the **Plan Review** card: click **Approve** to execute or type feedback and click **Request Changes**.
-6. View the logs and Matplotlib plots on the page.
+6. Monitor progress across the **Chat & Planning**, **Code Execution**, and **Generated Plots** tabs. When finished (or when opening a past run), the **Summary** tab opens first, and the **Final Report** tab shows the primary results with a collapsible **Detailed Audit & Provenance** section below.
 
 ### Command-Line Interface (CLI)
 1. Run the terminal command:
    ```bash
    eeg-agent
    ```
-2. Enter your relative file path and directive.
+2. Enter your relative file path, directive, optional run name, and optional reference Run ID or Run Name.
 3. Type adjustments or press `ENTER` to approve the printed plan.
 
 ---
@@ -260,8 +261,8 @@ You can fine-tune LLM backends (Gemini vs. vLLM), embeddings, sandbox connection
 
 Each completed run persists the following files inside `output/{thread_id}/`:
 * `analysis_pipeline.py`: A compiled MNE-Python script containing the successful code blocks.
-* `final_report.md`: Markdown report documenting metadata, RAG queries, sandbox code executions, logs, and Critic QA.
-* `run_memory.json`: Structured run metadata containing parameters and results.
+* `final_report.md`: Reader-first Markdown report starting with the Executive Summary, Methods/Results & Quality Assurance, and Visual Artifacts, followed after `<!-- AUDIT_APPENDIX_START -->` by the Detailed Audit & Provenance appendix (directive, metadata, plan, RAG queries, and code execution trace).
+* `run_memory.json`: Structured run metadata containing optional `name`, auto-generated `summary`, parameters, and results.
 * Generated Figures: Matplotlib plots saved as PNG/JPEG files.
 
 ---
@@ -269,7 +270,7 @@ Each completed run persists the following files inside `output/{thread_id}/`:
 ## Inspecting Past Runs
 Run the inspection script from the host workstation:
 
-* **List runs**:
+* **List runs** (includes run names and summaries):
   ```bash
   python scripts/inspect_run.py --list
   ```
@@ -277,9 +278,9 @@ Run the inspection script from the host workstation:
   ```bash
   python scripts/inspect_run.py
   ```
-* **Inspect specific thread**:
+* **Inspect specific thread or run name**:
   ```bash
-  python scripts/inspect_run.py -t <thread_id>
+  python scripts/inspect_run.py -t <thread_id_or_name>
   ```
 * **Show plan details**:
   ```bash

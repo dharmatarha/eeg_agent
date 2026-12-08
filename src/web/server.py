@@ -11,10 +11,13 @@ The server binds to localhost only (no auth required).
 Supports one active run at a time (single-session design).
 """
 
+import ast
 import asyncio
+import hmac
 import json
 import logging
 import os
+import shutil
 import sys
 import uuid
 from datetime import datetime
@@ -23,7 +26,7 @@ from typing import Any, Optional
 from contextlib import asynccontextmanager
 
 from dotenv import load_dotenv
-from fastapi import FastAPI, HTTPException, WebSocket, WebSocketDisconnect
+from fastapi import FastAPI, Header, HTTPException, Query, WebSocket, WebSocketDisconnect
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import FileResponse, JSONResponse
 from pydantic import BaseModel, Field
@@ -31,8 +34,26 @@ from pydantic import BaseModel, Field
 from src.graph.workflow import build_workflow
 from src.tools.metadata_extractor import metadata_extractor
 from src.utils.logging_config import setup_logging
-from src.web.finalize import finalize_run
-from src.web.db import init_db, insert_run, update_run_status, list_runs as list_runs_db, get_run_by_id, sync_past_runs
+from src.web.finalize import (
+    finalize_run,
+    generate_run_summary,
+    build_fallback_summary,
+    split_report_sections,
+)
+from src.web.db import (
+    init_db,
+    insert_run,
+    update_run_status,
+    update_run_name,
+    update_run_summary,
+    resolve_run_id,
+    search_runs,
+    delete_run as delete_run_db,
+    list_runs as list_runs_db,
+    get_run_by_id,
+    sync_past_runs,
+    mark_interrupted_runs,
+)
 from langchain_core.callbacks import BaseCallbackHandler
 
 class AgentProgressCallbackHandler(BaseCallbackHandler):
@@ -51,6 +72,40 @@ class AgentProgressCallbackHandler(BaseCallbackHandler):
     def _broadcast(self, event: dict):
         if self.loop.is_running():
             asyncio.run_coroutine_threadsafe(self.broadcast_func(event), self.loop)
+
+    @staticmethod
+    def _parse_tool_input(input_str: Any) -> Any:
+        if isinstance(input_str, dict):
+            return input_str
+        if not isinstance(input_str, str):
+            return input_str
+        try:
+            return json.loads(input_str)
+        except Exception:
+            pass
+        try:
+            return ast.literal_eval(input_str)
+        except Exception:
+            return input_str
+
+    @staticmethod
+    def _parse_tool_output(output: Any) -> dict:
+        if isinstance(output, dict):
+            return output
+        raw = output.content if hasattr(output, "content") else output
+        if isinstance(raw, dict):
+            return raw
+        if isinstance(raw, list):
+            parts = []
+            for part in raw:
+                if isinstance(part, str):
+                    parts.append(part)
+                elif isinstance(part, dict) and "text" in part:
+                    parts.append(str(part["text"]))
+                else:
+                    parts.append(str(part))
+            raw = "".join(parts)
+        return json.loads(str(raw))
 
     def on_llm_start(
         self,
@@ -87,27 +142,17 @@ class AgentProgressCallbackHandler(BaseCallbackHandler):
         **kwargs: Any,
     ) -> None:
         name = serialized.get("name", "") or kwargs.get("name", "")
-        self.tool_inputs[run_id] = (name, input_str)
+        raw_input = kwargs.get("inputs") if isinstance(kwargs.get("inputs"), dict) else input_str
+        self.tool_inputs[run_id] = (name, raw_input)
+        parsed_input = self._parse_tool_input(raw_input)
 
         if name == "stateful_jupyter_exec":
             msg = "💻 Running python analysis script in the Jupyter Sandbox..."
         elif name == "scientific_rag":
-            query = input_str
-            try:
-                parsed = json.loads(input_str)
-                if isinstance(parsed, dict):
-                    query = parsed.get("query", input_str)
-            except Exception:
-                pass
+            query = parsed_input.get("query", input_str) if isinstance(parsed_input, dict) else input_str
             msg = f"🔍 Searching offline Vector DB for: '{query}'..."
         elif name == "web_search":
-            query = input_str
-            try:
-                parsed = json.loads(input_str)
-                if isinstance(parsed, dict):
-                    query = parsed.get("query", input_str)
-            except Exception:
-                pass
+            query = parsed_input.get("query", input_str) if isinstance(parsed_input, dict) else input_str
             msg = f"🌐 Searching the web for: '{query}'..."
         elif name == "metadata_extractor":
             msg = "📋 Peeking into raw file headers to extract metadata..."
@@ -150,18 +195,17 @@ class AgentProgressCallbackHandler(BaseCallbackHandler):
 
         if name == "stateful_jupyter_exec":
             try:
-                res = json.loads(str(output))
+                res = self._parse_tool_output(output)
                 logs = res.get("logs", "")
                 error = res.get("error", False)
                 images = res.get("images", [])
 
-                code = input_str
-                try:
-                    parsed = json.loads(input_str)
-                    if isinstance(parsed, dict):
-                        code = parsed.get("code_string", input_str)
-                except Exception:
-                    pass
+                parsed_input = self._parse_tool_input(input_str)
+                code = (
+                    parsed_input.get("code_string", input_str)
+                    if isinstance(parsed_input, dict)
+                    else str(input_str)
+                )
 
                 # Broadcast code block immediately
                 self._broadcast({
@@ -223,9 +267,10 @@ logger = logging.getLogger("eeg_agent.web")
 
 @asynccontextmanager
 async def lifespan(app: FastAPI):
-    # Initialize database schema and synchronize past runs on startup
+    # Initialize database schema, synchronize past runs, and reconcile interrupted runs on startup
     init_db(DB_PATH)
     sync_past_runs(DB_PATH, OUTPUT_DIR)
+    mark_interrupted_runs(DB_PATH)
     yield
 
 app = FastAPI(
@@ -278,7 +323,10 @@ class CreateRunRequest(BaseModel):
         ..., description="High-level analysis directive"
     )
     reference_run_id: Optional[str] = Field(
-        None, description="Thread ID of a past run to use as reference"
+        None, description="Thread ID or run name of a past run to use as reference"
+    )
+    name: Optional[str] = Field(
+        None, description="Optional human-readable name for the run"
     )
 
 
@@ -287,6 +335,11 @@ class CreateRunResponse(BaseModel):
     data_path: str
     container_data_path: str
     is_bids: bool
+    name: Optional[str] = None
+
+
+class UpdateRunRequest(BaseModel):
+    name: Optional[str] = Field(None, description="New name for the run (or empty/null to clear)")
 
 
 class RunSummary(BaseModel):
@@ -294,6 +347,8 @@ class RunSummary(BaseModel):
     timestamp: str
     directive: str
     is_approved: Optional[bool] = None
+    name: Optional[str] = None
+    summary: Optional[str] = None
 
 
 class FileTreeNode(BaseModel):
@@ -361,13 +416,34 @@ def _build_file_tree(base_path: str, rel_prefix: str = "") -> list[dict]:
 
 
 def _load_reference_memory(ref_run_id: str) -> Optional[dict]:
-    """Load run_memory.json for a previous run, or None if not found."""
-    ref_dir = os.path.join(OUTPUT_DIR, ref_run_id)
+    """Load run_memory.json for a previous run (accepts run_id or run name), or None if not found."""
+    resolved_id = resolve_run_id(DB_PATH, ref_run_id) or ref_run_id
+    output_root = os.path.abspath(OUTPUT_DIR)
+    ref_dir = os.path.abspath(os.path.join(output_root, resolved_id))
+    if os.path.commonpath([output_root, ref_dir]) != output_root:
+        return None
     ref_memory_path = os.path.join(ref_dir, "run_memory.json")
     if not os.path.exists(ref_memory_path):
         return None
     with open(ref_memory_path, "r", encoding="utf-8") as f:
         return json.load(f)
+
+
+def _update_run_memory_fields(run_id: str, updates: dict) -> None:
+    """Update fields inside output/{run_id}/run_memory.json if it exists."""
+    memory_path = os.path.join(OUTPUT_DIR, run_id, "run_memory.json")
+    if not os.path.exists(memory_path):
+        return
+    try:
+        with open(memory_path, "r", encoding="utf-8") as f:
+            mem = json.load(f)
+        mem.update(updates)
+        tmp_path = memory_path + ".tmp"
+        with open(tmp_path, "w", encoding="utf-8") as f:
+            json.dump(mem, f, indent=2)
+        os.replace(tmp_path, memory_path)
+    except Exception as e:
+        logger.warning("Failed to update run_memory.json for %s: %s", run_id, e)
 
 
 def _detect_is_bids(data_path: str) -> bool:
@@ -499,10 +575,24 @@ async def browse_data():
     return JSONResponse(content={"data_dir": DATA_DIR, "tree": tree})
 
 
+@app.get("/api/config/auth")
+async def get_auth_config():
+    """Return lightweight auth configuration flags for the UI."""
+    admin_key = os.environ.get("ADMIN_API_KEY", "").strip()
+    return JSONResponse(content={"delete_requires_admin_key": bool(admin_key)})
+
+
 @app.get("/api/runs")
-async def list_runs():
-    """List past completed and active runs from the SQLite database."""
-    runs = list_runs_db(DB_PATH)
+async def list_runs(
+    q: Optional[str] = Query(None, description="Search query across run name, id, directive, summary, and data path"),
+    status: Optional[str] = Query(None, description="Optional run status filter"),
+    approved_only: bool = Query(False, description="Only return critic-approved runs"),
+):
+    """List and search past completed and active runs from the SQLite database."""
+    if q is None and status is None and not approved_only:
+        runs = list_runs_db(DB_PATH)
+    else:
+        runs = search_runs(DB_PATH, q=q, status=status, approved_only=approved_only)
     return JSONResponse(content={"runs": runs})
 
 
@@ -752,13 +842,23 @@ async def run_execution_loop(run_id: str):
         )
 
         result = await asyncio.to_thread(
-            finalize_run, graph_app, config, run_id, run["directive"]
+            finalize_run,
+            graph_app,
+            config,
+            run_id,
+            run["directive"],
+            None,
+            run.get("name"),
         )
+
+        if result.get("summary"):
+            update_run_summary(DB_PATH, run_id, result["summary"])
 
         await broadcast_event(
             {
                 "type": "completed",
                 "thread_id": run_id,
+                "summary": result.get("summary"),
                 "artifacts": {
                     "report": result.get("report_path"),
                     "pipeline": result.get("pipeline_path"),
@@ -830,7 +930,15 @@ async def create_run(req: CreateRunRequest):
     # Fast check BIDS status instantly
     is_bids = _detect_is_bids(data_path)
 
-    # Load reference run memory if provided
+    # Validate optional run name uniqueness
+    clean_name = req.name.strip() if isinstance(req.name, str) and req.name.strip() else None
+    if clean_name and resolve_run_id(DB_PATH, clean_name):
+        raise HTTPException(
+            status_code=409,
+            detail=f"Run name '{clean_name}' is already in use.",
+        )
+
+    # Load reference run memory if provided (supports run_id or run name)
     reference_run_memory = None
     if req.reference_run_id:
         reference_run_memory = _load_reference_memory(req.reference_run_id)
@@ -865,6 +973,7 @@ async def create_run(req: CreateRunRequest):
     # Register the active run under INGEST phase
     active_run = {
         "run_id": thread_id,
+        "name": clean_name,
         "directive": req.directive,
         "data_path": data_path,
         "container_data_path": container_data_path,
@@ -891,6 +1000,7 @@ async def create_run(req: CreateRunRequest):
         status=RunPhase.INGEST.value,
         is_approved=None,
         data_path=container_data_path,
+        name=clean_name,
     )
 
     # Spawn background task
@@ -904,15 +1014,47 @@ async def create_run(req: CreateRunRequest):
         data_path=req.data_path,
         container_data_path=container_data_path,
         is_bids=is_bids,
+        name=clean_name,
     )
+
+
+@app.patch("/api/runs/{run_id}")
+async def rename_run(run_id: str, req: UpdateRunRequest):
+    """Assign or update a human-readable name for a run."""
+    resolved_id = resolve_run_id(DB_PATH, run_id) or run_id
+    run_record = get_run_by_id(DB_PATH, resolved_id)
+    if not run_record and not (active_run and active_run["run_id"] == resolved_id):
+        raise HTTPException(status_code=404, detail=f"Run '{run_id}' not found.")
+
+    clean_name = req.name.strip() if isinstance(req.name, str) and req.name.strip() else None
+    try:
+        updated = update_run_name(DB_PATH, resolved_id, clean_name)
+    except ValueError as e:
+        raise HTTPException(status_code=409, detail=str(e))
+
+    if not updated and not (active_run and active_run["run_id"] == resolved_id):
+        raise HTTPException(status_code=404, detail=f"Run '{run_id}' not found.")
+
+    if active_run and active_run["run_id"] == resolved_id:
+        active_run["name"] = clean_name
+
+    _update_run_memory_fields(resolved_id, {"name": clean_name})
+    return JSONResponse(content={"run_id": resolved_id, "name": clean_name})
 
 
 @app.get("/api/runs/{run_id}/state")
 async def get_run_state(run_id: str):
     """Get the current state of a run (for reconnection after page refresh)."""
+    resolved_id = resolve_run_id(DB_PATH, run_id) or run_id
+
     # Check active run first
-    if active_run and active_run["run_id"] == run_id:
-        result = {"run_id": run_id, "phase": active_run["phase"]}
+    if active_run and active_run["run_id"] == resolved_id:
+        result = {
+            "run_id": resolved_id,
+            "name": active_run.get("name"),
+            "summary": None,
+            "phase": active_run["phase"],
+        }
         if active_run["graph_app"] and active_run["graph_config"]:
             try:
                 state = active_run["graph_app"].get_state(active_run["graph_config"])
@@ -925,8 +1067,10 @@ async def get_run_state(run_id: str):
                 pass
         return JSONResponse(content=result)
 
+    run_record = get_run_by_id(DB_PATH, resolved_id)
+
     # Check completed runs
-    memory_path = os.path.join(OUTPUT_DIR, run_id, "run_memory.json")
+    memory_path = os.path.join(OUTPUT_DIR, resolved_id, "run_memory.json")
     if os.path.exists(memory_path):
         import base64
         with open(memory_path, "r", encoding="utf-8") as f:
@@ -936,7 +1080,7 @@ async def get_run_state(run_id: str):
         state_values = {}
         try:
             graph_app = build_workflow()
-            config = {"configurable": {"thread_id": run_id}}
+            config = {"configurable": {"thread_id": resolved_id}}
             state = graph_app.get_state(config)
             if state and state.values:
                 state_values = {
@@ -945,7 +1089,7 @@ async def get_run_state(run_id: str):
                     if k not in ("reference_run",)
                 }
         except Exception as e:
-            logger.error("Failed to retrieve completed run state from DB for run %s: %s", run_id, e)
+            logger.error("Failed to retrieve completed run state from DB for run %s: %s", resolved_id, e)
 
         # Fallback: reconstruct state from memory and files on disk if checkpointer is empty/fails
         if not state_values:
@@ -962,7 +1106,7 @@ async def get_run_state(run_id: str):
                         pass
 
             code_blocks = []
-            pipeline_path = os.path.join(OUTPUT_DIR, run_id, "analysis_pipeline.py")
+            pipeline_path = os.path.join(OUTPUT_DIR, resolved_id, "analysis_pipeline.py")
             if os.path.exists(pipeline_path):
                 try:
                     with open(pipeline_path, "r", encoding="utf-8") as f_py:
@@ -985,9 +1129,25 @@ async def get_run_state(run_id: str):
                 "executed_code_blocks": code_blocks,
             }
 
+        run_name = (run_record or {}).get("name") or memory.get("name")
+        run_summary = (run_record or {}).get("summary") or memory.get("summary")
+        if not run_summary:
+            code_count = len([b for b in state_values.get("executed_code_blocks", []) if not b.get("error")])
+            plot_count = len(state_values.get("generated_plots", []))
+            run_summary = build_fallback_summary(
+                directive=memory.get("user_directive", ""),
+                data_path=memory.get("data_path", ""),
+                is_approved=memory.get("is_approved"),
+                code_count=code_count,
+                plot_count=plot_count,
+                critic_feedback=memory.get("critic_feedback", ""),
+            )
+
         return JSONResponse(
             content={
-                "run_id": run_id,
+                "run_id": resolved_id,
+                "name": run_name,
+                "summary": run_summary,
                 "phase": RunPhase.COMPLETED,
                 "memory": memory,
                 "state": state_values
@@ -995,10 +1155,18 @@ async def get_run_state(run_id: str):
         )
 
     # Check the SQLite runs_index for interrupted/crashed runs
-    run_record = get_run_by_id(DB_PATH, run_id)
     if run_record:
+        run_summary = run_record.get("summary") or build_fallback_summary(
+            directive=run_record["directive"],
+            data_path=run_record["data_path"],
+            is_approved=run_record.get("is_approved"),
+            code_count=0,
+            plot_count=0,
+        )
         return JSONResponse(content={
-            "run_id": run_id,
+            "run_id": resolved_id,
+            "name": run_record.get("name"),
+            "summary": run_summary,
             "phase": "failed",
             "state": {
                 "user_directive": run_record["directive"],
@@ -1010,15 +1178,55 @@ async def get_run_state(run_id: str):
     raise HTTPException(status_code=404, detail=f"Run '{run_id}' not found.")
 
 
+@app.post("/api/runs/{run_id}/summary")
+async def regenerate_run_summary(run_id: str):
+    """Generate or regenerate a short summary for a completed run."""
+    resolved_id = resolve_run_id(DB_PATH, run_id) or run_id
+    memory_path = os.path.join(OUTPUT_DIR, resolved_id, "run_memory.json")
+    if not os.path.exists(memory_path):
+        raise HTTPException(status_code=404, detail=f"Run '{run_id}' memory not found.")
+
+    with open(memory_path, "r", encoding="utf-8") as f:
+        memory = json.load(f)
+
+    artifacts = memory.get("artifacts", {})
+    plot_count = len(artifacts.get("plots", []))
+    code_count = 1 if artifacts.get("pipeline_script") else 0
+
+    summary = await asyncio.to_thread(
+        generate_run_summary,
+        memory.get("user_directive", ""),
+        memory.get("data_path", ""),
+        memory.get("analysis_plan", ""),
+        memory.get("critic_feedback", ""),
+        memory.get("is_approved"),
+        code_count,
+        plot_count,
+    )
+    update_run_summary(DB_PATH, resolved_id, summary)
+    _update_run_memory_fields(resolved_id, {"summary": summary})
+    return JSONResponse(content={"run_id": resolved_id, "summary": summary})
+
+
 @app.get("/api/runs/{run_id}/report")
 async def get_run_report(run_id: str):
-    """Return the final_report.md content for a completed run."""
-    report_path = os.path.join(OUTPUT_DIR, run_id, "final_report.md")
+    """Return the final_report.md content split into primary report and audit details."""
+    resolved_id = resolve_run_id(DB_PATH, run_id) or run_id
+    report_path = os.path.join(OUTPUT_DIR, resolved_id, "final_report.md")
     if not os.path.exists(report_path):
         raise HTTPException(status_code=404, detail="Report not found.")
     with open(report_path, "r", encoding="utf-8") as f:
         content = f.read()
-    return JSONResponse(content={"report": content})
+    run_record = get_run_by_id(DB_PATH, resolved_id)
+    summary = run_record.get("summary") if run_record else None
+    primary_report, audit_details = split_report_sections(content, summary=summary)
+    return JSONResponse(
+        content={
+            "report": content,
+            "primary_report": primary_report,
+            "audit_details": audit_details,
+        }
+    )
 
 
 @app.get("/api/runs/{run_id}/plots/{filename}")
@@ -1027,13 +1235,14 @@ async def get_run_plot(run_id: str, filename: str):
     # Security: prevent path traversal
     if "/" in filename or "\\" in filename or ".." in filename:
         raise HTTPException(status_code=400, detail="Invalid filename.")
-    filepath = os.path.join(OUTPUT_DIR, run_id, filename)
+    resolved_id = resolve_run_id(DB_PATH, run_id) or run_id
+    filepath = os.path.join(OUTPUT_DIR, resolved_id, filename)
     if not os.path.exists(filepath):
         raise HTTPException(status_code=404, detail="Plot not found.")
     return FileResponse(filepath, media_type="image/png")
 
 
-@app.delete("/api/runs/{run_id}")
+@app.post("/api/runs/{run_id}/cancel")
 async def cancel_run(run_id: str):
     """Cancel the active run (releases the single-session lock)."""
     global active_run
@@ -1045,6 +1254,41 @@ async def cancel_run(run_id: str):
         update_run_status(DB_PATH, run_id, RunPhase.FAILED.value)
         return JSONResponse(content={"status": "cancelled", "run_id": run_id})
     raise HTTPException(status_code=404, detail="Run not found or not active.")
+
+
+@app.delete("/api/runs/{run_id}")
+async def delete_run(
+    run_id: str,
+    x_admin_key: Optional[str] = Header(None, alias="X-Admin-Key"),
+):
+    """Permanently delete a past run (database entry, checkpoints, and output artifacts)."""
+    resolved_id = resolve_run_id(DB_PATH, run_id) or run_id
+    if active_run and active_run["run_id"] == resolved_id:
+        raise HTTPException(
+            status_code=409,
+            detail="Cannot delete an active run. Cancel it first.",
+        )
+
+    admin_key = os.environ.get("ADMIN_API_KEY", "").strip()
+    if admin_key:
+        if not x_admin_key or not hmac.compare_digest(x_admin_key, admin_key):
+            raise HTTPException(status_code=403, detail="Admin key required to delete runs.")
+
+    output_root = os.path.abspath(OUTPUT_DIR)
+    target_dir = os.path.abspath(os.path.join(output_root, resolved_id))
+    if os.path.commonpath([output_root, target_dir]) != output_root or target_dir == output_root:
+        raise HTTPException(status_code=400, detail="Invalid run ID.")
+
+    run_record = get_run_by_id(DB_PATH, resolved_id)
+    dir_exists = os.path.isdir(target_dir)
+    if not run_record and not dir_exists:
+        raise HTTPException(status_code=404, detail=f"Run '{run_id}' not found.")
+
+    delete_run_db(DB_PATH, resolved_id)
+    if dir_exists:
+        shutil.rmtree(target_dir)
+
+    return JSONResponse(content={"status": "deleted", "run_id": resolved_id})
 
 
 # ---------------------------------------------------------------------------

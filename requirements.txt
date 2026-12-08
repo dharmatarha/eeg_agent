@@ -10,7 +10,6 @@ python-dotenv
 websocket-client
 langchain-google-genai
 pypdf
-langchain-community
 langchain-huggingface
 sentence-transformers
 unstructured[pdf]
@@ -18,5 +17,4 @@ lark
 langchain-chroma
 docling
 langgraph-checkpoint-sqlite
-duckduckgo-search
 ddgs

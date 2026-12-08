@@ -78,9 +78,9 @@ The agents interact with the environment and external knowledge bases using seve
 2. **`bids_inspector` (`src/tools/bids_inspector.py`)**: A directory-scanning microservice that parses BIDS dataset formats (`dataset_description.json`, `sub-*` folders), extracts subject lists, and captures representative EEG headers.
 3. **`scientific_rag` (`src/tools/rag_search.py`)**: An offline RAG system powered by ChromaDB. It searches dual collections: scientific neuroimaging methods (including methods sections from EEG papers and textbooks for best-practice processing conventions) and the MNE-Python API documentation (for syntax).
 4. **`dataset_explorer` (`src/tools/dataset_explorer.py`)**: A dataset utility that lists directories recursively matching patterns, reads text configuration files (READMEs, JSON/TSV sidecars) up to size limits, and performs automatic consistency checks across files (validating matching sampling rates, channel counts, and names).
-5. **`stateful_jupyter_exec` (`src/tools/jupyter_exec.py`)**: A WebSocket client that sends code strings to a persistent Dockerized Jupyter Kernel gateway, allowing sequential analysis steps while capturing text outputs, error tracebacks, and Base64 encoded plots.
-6. **`web_search` (`src/tools/web_search.py`)**: A web search utility powered by DuckDuckGo that allows the Executor agent to retrieve API documentation, function syntax, and coding examples for third-party libraries (e.g. pandas, scikit-learn, scipy) and debug sandbox errors.
-7. **`read_reference_run_file` (`src/tools/reference_run_reader.py`)**: A utility that allows the Planner and Executor agents to inspect previous reference runs' code execution scripts, final reports, and run memories.
+5. **`stateful_jupyter_exec` (`src/tools/jupyter_exec.py`)**: A WebSocket client that sends code strings to a persistent Dockerized Jupyter Kernel gateway, verifying and reusing the active kernel across turns while capturing text outputs, error tracebacks, and Base64 encoded plots.
+6. **`web_search` (`src/tools/web_search.py`)**: A web search utility powered directly by `ddgs` (DuckDuckGo) that allows the Executor agent to retrieve API documentation, function syntax, and coding examples for third-party libraries (e.g. pandas, scikit-learn, scipy) and debug sandbox errors.
+7. **`read_reference_run_file` (`src/tools/reference_run_reader.py`)**: A utility that allows the Planner and Executor agents to inspect previous reference runs' code execution scripts, final reports, and run memories, resolving either a `thread_id` or a custom run name via `runs_index`.
 
 ---
 
@@ -106,9 +106,9 @@ The interaction between the agents is strictly governed by a LangGraph state mac
 
 To maintain flexibility between local deployment and cloud scalability, agent initialization is routed through an LLM Factory (`src/agents/llm_factory.py`).
 
-By configuring environment variables (e.g., `LLM_PROVIDER`), the agents can seamlessly switch between:
-- **Local / Open-Source Backend:** vLLM instances running models like Mixtral (for Planner/Executor) and LLaVA (for the Multimodal Critic).
-- **Cloud Backend:** Google Gemini endpoints (e.g., `gemini-1.5-pro` or `gemini-3.5-flash`), natively supporting both text and multimodal prompts across all agents.
+By configuring `config.json` or environment variables (e.g., `LLM_PROVIDER`, `EMBEDDING_PROVIDER`), the agents can seamlessly switch between:
+- **Local / Open-Source Backend:** vLLM instances running OpenAI-compatible models (e.g., `Qwen/Qwen3-8B` in `config.json`, or Mixtral/LLaVA defaults in `src/config.py`), plus optional `local` HuggingFace embeddings.
+- **Cloud Backend:** Google Gemini endpoints (e.g., `gemini-3.5-flash` in `config.json` or `gemini-1.5-pro`), natively supporting both text and multimodal prompts across all agents.
 
 ---
 
@@ -116,9 +116,9 @@ By configuring environment variables (e.g., `LLM_PROVIDER`), the agents can seam
 
 To ensure maximum transparency, reproducibility, and auditability, the system replaces ephemeral in-memory checkpointing with persistent session logging:
 
-1. **Persistent Checkpoints (`logs/checkpoints.sqlite`):** All execution states, variable bounds, and agent decisions are serialized into a local SQLite database using LangGraph's `SqliteSaver`. Each execution session is isolated using a unique `thread_id` (e.g., `run_YYYYMMDD_HHMMSS_uuid`).
-2. **Runs Database Index (`logs/checkpoints.sqlite`):** Active and completed runs are indexed in the `runs_index` table. This allows the backend to serve `/api/runs` query results instantly without performing synchronous disk-bound scans of the `output/` directory, exposing active runs in the UI sidebar immediately upon start.
-3. **Web Session Hydration:** When a client opens a session page (e.g. `http://localhost:3000/run/{thread_id}`), the FastAPI backend queries the SQLite checkpoints, parses the latest state dictionary, and hydrates the frontend client to restore the entire conversation thread, current phase, and all generated plots.
+1. **Persistent Checkpoints (`logs/checkpoints.sqlite`):** All execution states, variable bounds, and agent decisions are serialized into a local SQLite database using LangGraph's `SqliteSaver`. Each execution session is isolated using a unique `thread_id` (e.g., `run_YYYYMMDD_HHMMSS_uuid`) and can optionally be assigned a unique human-readable `name`.
+2. **Runs Database Index (`logs/checkpoints.sqlite`):** Active and completed runs are indexed in the `runs_index` table (including `name` and auto-generated `summary` columns). This allows the backend to serve searchable `/api/runs` queries, resolve runs by ID or name, reconcile orphaned active runs as `failed` on startup (`mark_interrupted_runs`), and cleanly delete past runs (pruning `runs_index`, `checkpoints`, `writes`, and `output/{run_id}/`).
+3. **Web Session Hydration:** When a client opens a session page (e.g. `http://localhost:3000/run/{thread_id}`), the FastAPI backend queries the SQLite checkpoints and `runs_index`, hydrates the frontend client, and opens finished runs directly on the **Summary** tab.
 4. **RAG Provenance Auditing:** All scientific queries, retrieval contexts, and documentation excerpts populated by `scientific_rag` are tracked inside the `rag_history` list. This enables researchers to verify the origin of all inferred parameters.
-5. **Executable Code Aggregation (`output/analysis_pipeline.py`):** Successful Python code blocks executed in the stateful Jupyter sandbox are compiled into a standalone, reproducible MNE-Python script at the end of the execution run.
-6. **Comprehensive Audit Reporting (`output/final_report.md`):** Consolidates the original user directive, extracted raw metadata, RAG logs (with collapsible source blocks), full sandbox code execution traces, and critic reviews into a unified report.
+5. **Executable Code Aggregation (`output/{thread_id}/analysis_pipeline.py`):** Successful Python code blocks executed in the stateful Jupyter sandbox are compiled into a standalone, reproducible MNE-Python script at the end of the execution run.
+6. **Reader-First Audit Reporting (`output/{thread_id}/final_report.md`):** Places the **Executive Summary**, **Methods, Results & Quality Assurance**, and **Visual Artifacts** first, followed after `<!-- AUDIT_APPENDIX_START -->` by the **Detailed Audit & Provenance** section (original user directive, extracted raw metadata, executed plan, RAG logs, and full sandbox code execution traces). `GET /api/runs/{run_id}/report` splits these into `primary_report` and `audit_details` for both new and legacy reports.

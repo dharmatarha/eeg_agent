@@ -5,11 +5,17 @@ Tests for src.web.finalize — the shared post-processing / output generation lo
 import json
 import os
 import tempfile
-from unittest.mock import MagicMock
+from unittest.mock import MagicMock, patch
 
 import pytest
 
-from src.web.finalize import finalize_run
+from src.web.finalize import (
+    AUDIT_APPENDIX_MARKER,
+    finalize_run,
+    generate_run_summary,
+    build_fallback_summary,
+    split_report_sections,
+)
 
 
 @pytest.fixture
@@ -85,16 +91,25 @@ class TestFinalizeRun:
         with open(result["report_path"], "r") as f:
             content = f.read()
 
-        # Check report sections
+        # Check reader-first report sections
         assert "# Final Analysis Report - Session `test_run_002`" in content
-        assert "ERP analysis" in content  # directive
-        assert "## 2. Plan Executed" in content
-        assert "## 3. RAG Retrieval Audit Log" in content
-        assert "N400 ERP filter settings" in content  # RAG query
-        assert "## 4. Code Execution Trace" in content
-        assert "import mne" in content  # code block
-        assert "## 5. Critic Feedback" in content
+        assert "## Executive Summary" in content
+        assert "## Methods, Results & Quality Assurance" in content
         assert "APPROVE" in content
+        assert AUDIT_APPENDIX_MARKER in content
+        assert "## Detailed Audit & Provenance" in content
+        assert "ERP analysis" in content  # directive
+        assert "### 2. Analysis Plan Executed" in content
+        assert "### 3. RAG Retrieval Audit Log" in content
+        assert "N400 ERP filter settings" in content  # RAG query
+        assert "### 4. Code Execution Trace" in content
+        assert "import mne" in content  # code block
+
+        # Primary summary/results must appear before the audit appendix
+        assert content.index("## Executive Summary") < content.index(AUDIT_APPENDIX_MARKER)
+        assert content.index("## Methods, Results & Quality Assurance") < content.index(
+            AUDIT_APPENDIX_MARKER
+        )
 
     def test_generates_pipeline_script(self, mock_app_and_state, tmp_path):
         """finalize_run compiles successful code blocks into analysis_pipeline.py."""
@@ -209,8 +224,9 @@ class TestFinalizeRun:
         with open(result["report_path"], "r") as f:
             content = f.read()
 
-        assert "## 6. Visual Artifacts" in content
+        assert "## Visual Artifacts" in content
         assert "![plot_1.png]" in content
+        assert content.index("## Visual Artifacts") < content.index(AUDIT_APPENDIX_MARKER)
 
     def test_handles_empty_state(self, tmp_path):
         """finalize_run handles a minimal/empty state without crashing."""
@@ -240,3 +256,80 @@ class TestFinalizeRun:
         assert os.path.exists(result["report_path"])
         assert result["pipeline_path"] is None
         assert result["plot_files"] == []
+
+    def test_persists_name_and_fallback_summary(self, mock_app_and_state, tmp_path):
+        """finalize_run saves name and auto-generated summary into run_memory.json."""
+        app, _ = mock_app_and_state
+        config = {"configurable": {"thread_id": "test_run_010"}}
+
+        result = finalize_run(
+            app,
+            config,
+            "test_run_010",
+            "ERP analysis",
+            output_base_dir=str(tmp_path),
+            run_name="erp-n400-run",
+        )
+
+        assert result["name"] == "erp-n400-run"
+        assert "sample.fif" in result["summary"]
+        with open(result["memory_path"], "r") as f:
+            memory = json.load(f)
+        assert memory["name"] == "erp-n400-run"
+        assert memory["summary"] == result["summary"]
+
+    def test_generate_run_summary_with_mock_llm_and_fallback(self):
+        """generate_run_summary uses LLM output when available and falls back on error."""
+        mock_llm = MagicMock()
+        mock_llm.invoke.return_value = MagicMock(content="Concise LLM summary of ERP run.")
+        with patch("src.agents.llm_factory.get_llm", return_value=mock_llm):
+            res = generate_run_summary(
+                "ERP", "/mnt/data/a.fif", "Plan", "APPROVE", True, 2, 1, use_llm=True
+            )
+        assert res == "Concise LLM summary of ERP run."
+
+        with patch("src.agents.llm_factory.get_llm", side_effect=RuntimeError("API down")):
+            fallback = generate_run_summary(
+                "ERP", "/mnt/data/a.fif", "Plan", "APPROVE", True, 2, 1, use_llm=True
+            )
+        assert fallback == build_fallback_summary("ERP", "/mnt/data/a.fif", True, 2, 1, "APPROVE")
+
+    def test_split_report_sections_new_legacy_and_plain(self, mock_app_and_state, tmp_path):
+        """split_report_sections handles reader-first, legacy, and plain markdown."""
+        app, _ = mock_app_and_state
+        config = {"configurable": {"thread_id": "test_run_011"}}
+        result = finalize_run(
+            app, config, "test_run_011", "Split test", output_base_dir=str(tmp_path)
+        )
+        with open(result["report_path"], "r") as f:
+            new_md = f.read()
+
+        primary, audit = split_report_sections(new_md)
+        assert "## Executive Summary" in primary
+        assert "## Methods, Results & Quality Assurance" in primary
+        assert "RAG Retrieval Audit Log" not in primary
+        assert "## Detailed Audit & Provenance" in audit
+        assert "N400 ERP filter settings" in audit
+        assert "<details>" not in audit
+
+        legacy_md = (
+            "# Final Analysis Report - Session `legacy_1`\n\n"
+            "## 1. User Directive & Raw Metadata\nDirective: Test\n\n"
+            "## 2. Plan Executed\nStep 1\n\n"
+            "## 3. RAG Retrieval Audit Log\n<details>\n<summary>Ref</summary>\nChunk A\n</details>\n\n"
+            "## 4. Code Execution Trace\n`print(1)`\n\n"
+            "## 5. Critic Feedback & Quality Assurance\nAPPROVE\n\n"
+            "## 6. Visual Artifacts\n![plot_1.png](plot_1.png)\n"
+        )
+        leg_primary, leg_audit = split_report_sections(legacy_md, summary="Short summary.")
+        assert "## Executive Summary\nShort summary." in leg_primary
+        assert "## 5. Critic Feedback & Quality Assurance" in leg_primary
+        assert "![plot_1.png](plot_1.png)" in leg_primary
+        assert "Directive: Test" not in leg_primary
+        assert "## Detailed Audit & Provenance" in leg_audit
+        assert "Chunk A" in leg_audit
+        assert "<details>" not in leg_audit
+
+        plain_primary, plain_audit = split_report_sections("# Plain Report\nJust text.")
+        assert plain_primary == "# Plain Report\nJust text."
+        assert plain_audit == ""

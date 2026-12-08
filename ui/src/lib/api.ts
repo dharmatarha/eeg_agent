@@ -11,6 +11,8 @@ import type {
 
 export interface RunStateResponse {
   run_id: string;
+  name?: string | null;
+  summary?: string | null;
   phase: string;
   state?: {
     user_directive?: string;
@@ -55,9 +57,20 @@ export async function browseData(): Promise<BrowseResponse> {
   return fetchJson<BrowseResponse>("/api/data/browse");
 }
 
-/** List past completed runs. */
-export async function listRuns(): Promise<RunSummary[]> {
-  const data = await fetchJson<{ runs: RunSummary[] }>("/api/runs");
+export interface ListRunsParams {
+  q?: string;
+  status?: string;
+  approved_only?: boolean;
+}
+
+/** List or search past completed and active runs. */
+export async function listRuns(params?: ListRunsParams): Promise<RunSummary[]> {
+  const qs = new URLSearchParams();
+  if (params?.q?.trim()) qs.set("q", params.q.trim());
+  if (params?.status) qs.set("status", params.status);
+  if (params?.approved_only) qs.set("approved_only", "true");
+  const suffix = qs.toString() ? `?${qs.toString()}` : "";
+  const data = await fetchJson<{ runs: RunSummary[] }>(`/api/runs${suffix}`);
   return data.runs;
 }
 
@@ -71,19 +84,71 @@ export async function createRun(
   });
 }
 
-/** Get a completed run's report markdown. */
+export interface RunReportResponse {
+  report: string;
+  primary_report: string;
+  audit_details: string;
+}
+
+/** Get a completed run's structured report markdown. */
 export async function getRunReport(
   runId: string
-): Promise<string> {
-  const data = await fetchJson<{ report: string }>(
-    `/api/runs/${runId}/report`
-  );
-  return data.report;
+): Promise<RunReportResponse> {
+  const data = await fetchJson<{
+    report: string;
+    primary_report?: string;
+    audit_details?: string;
+  }>(`/api/runs/${encodeURIComponent(runId)}/report`);
+  return {
+    report: data.report,
+    primary_report: data.primary_report ?? data.report,
+    audit_details: data.audit_details ?? "",
+  };
 }
 
 /** Cancel the active run. */
 export async function cancelRun(runId: string): Promise<void> {
-  await fetchJson(`/api/runs/${runId}`, { method: "DELETE" });
+  await fetchJson(`/api/runs/${encodeURIComponent(runId)}/cancel`, {
+    method: "POST",
+  });
+}
+
+/** Permanently delete a past run. */
+export async function deleteRun(
+  runId: string,
+  adminKey?: string
+): Promise<{ status: string; run_id: string }> {
+  return fetchJson(`/api/runs/${encodeURIComponent(runId)}`, {
+    method: "DELETE",
+    headers: adminKey ? { "X-Admin-Key": adminKey } : undefined,
+  });
+}
+
+/** Rename an existing run (pass null or empty string to clear). */
+export async function renameRun(
+  runId: string,
+  name: string | null
+): Promise<{ run_id: string; name: string | null }> {
+  return fetchJson(`/api/runs/${encodeURIComponent(runId)}`, {
+    method: "PATCH",
+    body: JSON.stringify({ name }),
+  });
+}
+
+/** Generate or regenerate a short summary for a completed run. */
+export async function regenerateRunSummary(
+  runId: string
+): Promise<{ run_id: string; summary: string }> {
+  return fetchJson(`/api/runs/${encodeURIComponent(runId)}/summary`, {
+    method: "POST",
+  });
+}
+
+/** Fetch lightweight auth config (whether deleting runs requires an admin key). */
+export async function getAuthConfig(): Promise<{
+  delete_requires_admin_key: boolean;
+}> {
+  return fetchJson("/api/config/auth");
 }
 
 /** Get the WebSocket URL for streaming a run. */

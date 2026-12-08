@@ -1,6 +1,7 @@
+import os
+import sys
 import pytest
 from unittest.mock import patch, MagicMock
-import os
 from scripts.ingest_rag_data import ingest_scientific_papers
 
 @patch("os.path.exists")
@@ -48,8 +49,16 @@ def test_ingest_scientific_papers_docling_success(mock_config, mock_summary, moc
     mock_chunk.meta = mock_meta
     mock_chunker.chunk.return_value = [mock_chunk]
     
-    with patch("docling.document_converter.DocumentConverter", return_value=mock_converter), \
-         patch("docling.chunking.HybridChunker", return_value=mock_chunker):
+    mock_doc_conv_mod = MagicMock()
+    mock_doc_conv_mod.DocumentConverter.return_value = mock_converter
+    mock_chunking_mod = MagicMock()
+    mock_chunking_mod.HybridChunker.return_value = mock_chunker
+
+    with patch.dict(sys.modules, {
+        "docling": MagicMock(),
+        "docling.document_converter": mock_doc_conv_mod,
+        "docling.chunking": mock_chunking_mod,
+    }):
          
         # Run ingestion
         ingest_scientific_papers(
@@ -79,8 +88,8 @@ def test_ingest_scientific_papers_docling_success(mock_config, mock_summary, moc
 @patch("scripts.ingest_rag_data.Chroma")
 @patch("scripts.ingest_rag_data.generate_summary")
 @patch("scripts.ingest_rag_data.config")
-@patch("langchain_community.document_loaders.PyPDFLoader")
-def test_ingest_scientific_papers_docling_fallback(mock_pdf_loader, mock_config, mock_summary, mock_chroma, mock_listdir, mock_exists):
+@patch("scripts.ingest_rag_data.load_pdf_fallback")
+def test_ingest_scientific_papers_docling_fallback(mock_pdf_fallback, mock_config, mock_summary, mock_chroma, mock_listdir, mock_exists):
     # Set up mocks
     mock_exists.return_value = True
     mock_listdir.return_value = ["article_2.pdf"]
@@ -92,16 +101,21 @@ def test_ingest_scientific_papers_docling_fallback(mock_pdf_loader, mock_config,
     mock_summary.return_value = "Fallback Summary."
     mock_config.get_val.return_value = "1000"
     
-    # Mock PyPDFLoader docs
-    mock_loader_instance = MagicMock()
-    mock_doc = MagicMock()
-    mock_doc.page_content = "This is fallback content."
-    mock_doc.metadata = {}
-    mock_loader_instance.load.return_value = [mock_doc]
-    mock_pdf_loader.return_value = mock_loader_instance
+    # Mock fallback PDF loader docs
+    from langchain_core.documents import Document
+    mock_pdf_fallback.return_value = [
+        Document(page_content="This is fallback content.", metadata={"source": "/data/articles/article_2.pdf"})
+    ]
     
     # Force docling to raise an error to trigger fallback
-    with patch("docling.document_converter.DocumentConverter", side_effect=Exception("Docling crashed")):
+    mock_doc_conv_mod = MagicMock()
+    mock_doc_conv_mod.DocumentConverter.side_effect = Exception("Docling crashed")
+
+    with patch.dict(sys.modules, {
+        "docling": MagicMock(),
+        "docling.document_converter": mock_doc_conv_mod,
+        "docling.chunking": MagicMock(),
+    }):
         ingest_scientific_papers(
             articles_dir="/data/articles",
             db_dir="/data/chroma",
@@ -111,7 +125,7 @@ def test_ingest_scientific_papers_docling_fallback(mock_pdf_loader, mock_config,
         )
         
     # Verify fallback PDF Loader was called
-    mock_pdf_loader.assert_called_once_with("/data/articles/article_2.pdf")
+    mock_pdf_fallback.assert_called_once_with("/data/articles/article_2.pdf")
     assert mock_vector_store.add_documents.called
     added_docs = mock_vector_store.add_documents.call_args[0][0]
     assert len(added_docs) > 0

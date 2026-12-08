@@ -7,13 +7,183 @@ output artifacts (final report, pipeline script, plots, run memory).
 """
 
 import os
+import re
 import base64
 import json
 import logging
 from datetime import datetime
 from typing import Optional
 
+from src import config as src_config
+
 logger = logging.getLogger("eeg_agent.finalize")
+
+AUDIT_APPENDIX_MARKER = "<!-- AUDIT_APPENDIX_START -->"
+
+
+def _clean_html_details(md: str) -> str:
+    """Convert raw <details>/<summary> wrappers to clean Markdown subheadings."""
+    cleaned = re.sub(
+        r"<details>\s*<summary>(.*?)</summary>",
+        r"#### \1",
+        md,
+        flags=re.DOTALL | re.IGNORECASE,
+    )
+    cleaned = re.sub(r"</details>", "", cleaned, flags=re.IGNORECASE)
+    return cleaned.strip()
+
+
+def split_report_sections(
+    report_md: str,
+    summary: Optional[str] = None,
+) -> tuple[str, str]:
+    """
+    Split a final_report.md into (primary_report, audit_details).
+
+    Supports both the reader-first format (delimited by AUDIT_APPENDIX_MARKER or
+    '## Detailed Audit & Provenance') and legacy reports where sections 1-4
+    precede '## 5. Critic Feedback & Quality Assurance'.
+    """
+    if not report_md:
+        return "", ""
+
+    if AUDIT_APPENDIX_MARKER in report_md:
+        primary, audit = report_md.split(AUDIT_APPENDIX_MARKER, 1)
+        primary = re.sub(r"\n+---\s*$", "", primary.strip()).strip()
+        return primary, _clean_html_details(audit)
+
+    appendix_heading = "\n## Detailed Audit & Provenance"
+    if appendix_heading in report_md:
+        primary, audit_body = report_md.split(appendix_heading, 1)
+        primary = re.sub(r"\n+---\s*$", "", primary.strip()).strip()
+        audit = "## Detailed Audit & Provenance" + audit_body
+        return primary, _clean_html_details(audit)
+
+    legacy_critic_match = re.search(
+        r"^## 5\. Critic Feedback.*$", report_md, flags=re.MULTILINE
+    )
+    if legacy_critic_match:
+        before_critic = report_md[: legacy_critic_match.start()].strip()
+        from_critic = report_md[legacy_critic_match.start() :].strip()
+
+        title_match = re.match(r"^(# [^\n]+)\n*", before_critic)
+        title_line = title_match.group(1).strip() if title_match else ""
+        audit_body = (
+            before_critic[title_match.end() :].strip() if title_match else before_critic
+        )
+
+        primary_parts = []
+        if title_line:
+            primary_parts.append(title_line)
+        if summary and summary.strip():
+            primary_parts.append(f"## Executive Summary\n{summary.strip()}")
+        primary_parts.append(from_critic)
+        primary = "\n\n".join(primary_parts).strip()
+
+        audit = (
+            f"## Detailed Audit & Provenance\n\n{_clean_html_details(audit_body)}"
+            if audit_body
+            else ""
+        )
+        return primary, audit
+
+    return report_md.strip(), ""
+
+
+def _normalize_summary_text(content) -> str:
+    """Normalize LLM response content to a clean single-paragraph string."""
+    if isinstance(content, str):
+        return content.strip()
+    if isinstance(content, list):
+        parts = []
+        for part in content:
+            if isinstance(part, str):
+                parts.append(part)
+            elif isinstance(part, dict) and "text" in part:
+                parts.append(str(part["text"]))
+        return "".join(parts).strip()
+    return str(content or "").strip()
+
+
+def build_fallback_summary(
+    directive: str,
+    data_path: str,
+    is_approved: Optional[bool],
+    code_count: int,
+    plot_count: int,
+    critic_feedback: str = "",
+) -> str:
+    """Build a concise deterministic summary when an LLM summary is unavailable."""
+    dataset_label = os.path.basename((data_path or "").rstrip("/")) or (data_path or "unknown dataset")
+    clean_directive = " ".join((directive or "").split())
+    if len(clean_directive) > 160:
+        clean_directive = clean_directive[:157] + "..."
+
+    if is_approved is True:
+        verdict_phrase = "approved by QA"
+    elif is_approved is False:
+        verdict_phrase = "not approved by QA"
+    else:
+        verdict_phrase = "incomplete/interrupted"
+
+    parts = [f"Analysis on `{dataset_label}`"]
+    if clean_directive:
+        parts[0] += f" for directive: \"{clean_directive}\"."
+    else:
+        parts[0] += "."
+    parts.append(
+        f"Executed {code_count} successful code block(s) and generated {plot_count} plot(s); run status is {verdict_phrase}."
+    )
+    if critic_feedback and not is_approved:
+        snippet = " ".join(critic_feedback.split())[:140]
+        if snippet:
+            parts.append(f"Latest note: {snippet}")
+    return " ".join(parts)
+
+
+def generate_run_summary(
+    directive: str,
+    data_path: str,
+    analysis_plan: str,
+    critic_feedback: str,
+    is_approved: Optional[bool],
+    code_count: int,
+    plot_count: int,
+    use_llm: bool = True,
+) -> str:
+    """Generate a short 2-4 sentence summary for a run, falling back deterministically."""
+    if use_llm:
+        try:
+            from langchain_core.messages import HumanMessage
+            from src.agents.llm_factory import get_llm
+
+            llm = get_llm(agent_type="text", temperature=0.0)
+            prompt = (
+                "Summarize this EEG analysis run in 2 to 4 concise, plain-text sentences "
+                "(no markdown headings or bullet lists). Cover the dataset, methods/steps applied, "
+                "and the key outcome or QA verdict.\n\n"
+                f"Dataset: {data_path}\n"
+                f"User Directive: {directive}\n"
+                f"Approved by Critic: {is_approved}\n"
+                f"Successful Code Blocks: {code_count}, Generated Plots: {plot_count}\n\n"
+                f"Analysis Plan (excerpt):\n{(analysis_plan or '')[:2000]}\n\n"
+                f"Critic Feedback (excerpt):\n{(critic_feedback or '')[:2000]}\n"
+            )
+            response = llm.invoke([HumanMessage(content=prompt)])
+            summary = _normalize_summary_text(getattr(response, "content", response))
+            if summary:
+                return summary
+        except Exception as e:
+            logger.warning("LLM summary generation failed, using fallback summary: %s", e)
+
+    return build_fallback_summary(
+        directive=directive,
+        data_path=data_path,
+        is_approved=is_approved,
+        code_count=code_count,
+        plot_count=plot_count,
+        critic_feedback=critic_feedback,
+    )
 
 
 def finalize_run(
@@ -22,6 +192,8 @@ def finalize_run(
     thread_id: str,
     directive: str,
     output_base_dir: Optional[str] = None,
+    run_name: Optional[str] = None,
+    use_llm_summary: Optional[bool] = None,
 ) -> dict:
     """
     Generate all output artifacts for a completed graph run.
@@ -91,32 +263,62 @@ def finalize_run(
             f_py.write("\n".join(successful_code))
         logger.info("Saved successful analysis pipeline script to %s", pipeline_path)
 
-    # --- Generate final_report.md ---
-    report_path = os.path.join(output_dir, "final_report.md")
-    with open(report_path, "w") as f:
-        f.write(f"# Final Analysis Report - Session `{thread_id}`\n\n")
+    clean_name = run_name.strip() if isinstance(run_name, str) and run_name.strip() else None
+    should_use_llm = (not src_config.is_testing) if use_llm_summary is None else use_llm_summary
+    summary = generate_run_summary(
+        directive=directive,
+        data_path=state_data.get("data_path", ""),
+        analysis_plan=state_data.get("analysis_plan", ""),
+        critic_feedback=state_data.get("critic_feedback", ""),
+        is_approved=state_data.get("is_approved", False),
+        code_count=len(successful_code),
+        plot_count=len(plot_files),
+        use_llm=should_use_llm,
+    )
 
-        f.write("## 1. User Directive & Raw Metadata\n")
+    # --- Generate final_report.md (primary results first, audit appendix second) ---
+    report_path = os.path.join(output_dir, "final_report.md")
+    report_title = clean_name if clean_name else f"Session `{thread_id}`"
+    rag_history = state_data.get("rag_history", [])
+    with open(report_path, "w") as f:
+        f.write(f"# Final Analysis Report - {report_title}\n\n")
+        if clean_name:
+            f.write(f"**Session:** `{thread_id}`\n\n")
+
+        f.write("## Executive Summary\n")
+        f.write(summary)
+        f.write("\n\n")
+
+        f.write("## Methods, Results & Quality Assurance\n")
+        f.write(state_data.get("critic_feedback", "No critic feedback registered."))
+
+        if plot_files:
+            f.write("\n\n## Visual Artifacts\n")
+            for filename in plot_files:
+                f.write(f"![{filename}]({filename})\n\n")
+
+        f.write(f"\n---\n\n{AUDIT_APPENDIX_MARKER}\n\n")
+        f.write("## Detailed Audit & Provenance\n\n")
+
+        f.write("### 1. User Directive & Raw Metadata\n")
         f.write(f"**Directive:** {directive}\n\n")
-        f.write("### Extracted Metadata:\n")
+        f.write("#### Extracted Metadata:\n")
         f.write("```json\n")
         f.write(state_data.get("raw_metadata", "{}"))
         f.write("\n```\n\n")
 
-        f.write("## 2. Plan Executed\n")
+        f.write("### 2. Analysis Plan Executed\n")
         f.write(state_data.get("analysis_plan", "No plan generated."))
         f.write("\n\n")
 
-        # RAG retrieval audit log
-        rag_history = state_data.get("rag_history", [])
         if rag_history:
-            f.write("## 3. RAG Retrieval Audit Log\n")
+            f.write("### 3. RAG Retrieval Audit Log\n")
             f.write(
                 "The following scientific findings and API references were "
                 "retrieved during the session:\n\n"
             )
             for idx, item in enumerate(rag_history):
-                f.write(f"### Query {idx + 1}: `{item.get('query', '')}`\n")
+                f.write(f"#### Query {idx + 1}: `{item.get('query', '')}`\n")
                 f.write(f"- **Paradigm**: {item.get('paradigm', 'N/A')}\n")
                 f.write(f"- **Target Collection**: {item.get('target', 'both')}\n\n")
                 f.write(
@@ -126,9 +328,8 @@ def finalize_run(
                 f.write(item.get("results", "No results returned."))
                 f.write("\n\n</details>\n\n")
 
-        # Detailed code execution trace
         if executed_code_blocks:
-            f.write("## 4. Code Execution Trace\n")
+            f.write("### 4. Code Execution Trace\n")
             f.write(
                 "Below is the sequence of Python scripts executed inside "
                 "the Docker Sandbox:\n\n"
@@ -137,22 +338,14 @@ def finalize_run(
                 status_str = (
                     "❌ Failed" if block.get("error", False) else "✅ Success"
                 )
-                f.write(f"### Block {idx + 1} ({status_str})\n")
+                f.write(f"#### Block {idx + 1} ({status_str})\n")
                 f.write("```python\n")
                 f.write(block.get("code", ""))
                 f.write("\n```\n")
-                f.write("#### Output logs:\n")
+                f.write("##### Output logs:\n")
                 f.write("```\n")
                 f.write(block.get("logs", "").strip() or "No output.")
                 f.write("\n```\n\n")
-
-        f.write("## 5. Critic Feedback & Quality Assurance\n")
-        f.write(state_data.get("critic_feedback", "No critic feedback registered."))
-
-        if plot_files:
-            f.write("\n\n## 6. Visual Artifacts\n")
-            for filename in plot_files:
-                f.write(f"![{filename}]({filename})\n\n")
 
     logger.info("Report saved to %s", report_path)
 
@@ -167,6 +360,8 @@ def finalize_run(
         container_data_path = state_data.get("data_path", "")
         run_memory = {
             "thread_id": thread_id,
+            "name": clean_name,
+            "summary": summary,
             "timestamp": datetime.now().isoformat(),
             "user_directive": directive,
             "data_path": container_data_path,
@@ -197,4 +392,6 @@ def finalize_run(
         "pipeline_path": pipeline_path,
         "plot_files": plot_files,
         "memory_path": memory_path,
+        "name": clean_name,
+        "summary": summary,
     }

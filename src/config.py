@@ -1,3 +1,4 @@
+import copy
 import os
 import sys
 import json
@@ -50,7 +51,7 @@ DEFAULT_CONFIG = {
     }
 }
 
-config = DEFAULT_CONFIG.copy()
+config = copy.deepcopy(DEFAULT_CONFIG)
 
 # Detect if we are running unit tests
 is_testing = (
@@ -87,7 +88,13 @@ def get_val(key, env_var=None):
             if isinstance(current, dict) and p in current:
                 current = current[p]
             else:
-                return DEFAULT_CONFIG.get(key)
+                default_current = DEFAULT_CONFIG
+                for dp in parts:
+                    if isinstance(default_current, dict) and dp in default_current:
+                        default_current = default_current[dp]
+                    else:
+                        return None
+                return default_current
         return current
         
     return config.get(key)

@@ -1,24 +1,71 @@
 "use client";
 
 /**
- * RunHistory — Sidebar listing past runs from the output/ directory.
+ * RunHistory — Sidebar listing active and past runs with search and delete support.
  */
 
-import { useEffect, useState } from "react";
+import { useCallback, useEffect, useState } from "react";
 import Link from "next/link";
-import { listRuns } from "@/lib/api";
+import { usePathname, useRouter } from "next/navigation";
+import { Search, Trash2, X } from "lucide-react";
+import { deleteRun, getAuthConfig, listRuns } from "@/lib/api";
 import type { RunSummary } from "@/lib/types";
 
-export function RunHistory() {
+interface RunHistoryProps {
+  refreshKey?: number;
+}
+
+export function RunHistory({ refreshKey = 0 }: RunHistoryProps) {
+  const router = useRouter();
+  const pathname = usePathname();
   const [runs, setRuns] = useState<RunSummary[]>([]);
   const [loading, setLoading] = useState(true);
+  const [query, setQuery] = useState("");
+  const [requiresAdminKey, setRequiresAdminKey] = useState(false);
+  const [confirmDeleteRun, setConfirmDeleteRun] = useState<RunSummary | null>(null);
+  const [adminKey, setAdminKey] = useState("");
+  const [deleting, setDeleting] = useState(false);
+  const [deleteError, setDeleteError] = useState<string | null>(null);
 
-  useEffect(() => {
-    listRuns()
+  const fetchRuns = useCallback((q: string) => {
+    listRuns(q.trim() ? { q: q.trim() } : undefined)
       .then(setRuns)
       .catch(() => {})
       .finally(() => setLoading(false));
   }, []);
+
+  useEffect(() => {
+    getAuthConfig()
+      .then((cfg) => setRequiresAdminKey(cfg.delete_requires_admin_key))
+      .catch(() => {});
+  }, []);
+
+  useEffect(() => {
+    const timer = setTimeout(() => {
+      fetchRuns(query);
+    }, query ? 200 : 0);
+    return () => clearTimeout(timer);
+  }, [query, refreshKey, fetchRuns]);
+
+  const handleConfirmDelete = async () => {
+    if (!confirmDeleteRun) return;
+    setDeleting(true);
+    setDeleteError(null);
+    try {
+      await deleteRun(confirmDeleteRun.run_id, adminKey || undefined);
+      const deletedId = confirmDeleteRun.run_id;
+      setConfirmDeleteRun(null);
+      setAdminKey("");
+      fetchRuns(query);
+      if (pathname === `/run/${deletedId}`) {
+        router.push("/");
+      }
+    } catch (e) {
+      setDeleteError(e instanceof Error ? e.message : "Failed to delete run");
+    } finally {
+      setDeleting(false);
+    }
+  };
 
   if (loading) {
     return (
@@ -41,83 +88,183 @@ export function RunHistory() {
       run.status === "failed"
   );
 
-  if (runs.length === 0) {
-    return (
-      <div className="p-4 text-center text-sm text-slate-500">
-        No runs found.
-      </div>
-    );
-  }
-
   return (
-    <div className="space-y-4 p-2">
-      {activeRuns.length > 0 && (
-        <div className="space-y-1">
-          <p className="text-[10px] uppercase tracking-wider text-emerald-400 font-semibold px-2 pb-1 flex items-center gap-1.5">
-            <span className="relative flex h-1.5 w-1.5">
-              <span className="animate-ping absolute inline-flex h-full w-full rounded-full bg-emerald-400 opacity-75" />
-              <span className="relative inline-flex rounded-full h-1.5 w-1.5 bg-emerald-500" />
+    <div className="space-y-3 p-2">
+      {/* Search bar */}
+      <div className="relative px-1">
+        <Search className="w-3.5 h-3.5 text-slate-500 absolute left-3.5 top-1/2 -translate-y-1/2" />
+        <input
+          type="text"
+          value={query}
+          onChange={(e) => setQuery(e.target.value)}
+          placeholder="Search runs..."
+          aria-label="Search runs"
+          className="w-full bg-slate-800/60 border border-white/10 rounded-lg pl-8 pr-7 py-1.5 text-xs text-slate-200 placeholder-slate-500 focus:ring-1 focus:ring-indigo-500/50 focus:border-indigo-500/50 outline-none"
+        />
+        {query && (
+          <button
+            type="button"
+            onClick={() => setQuery("")}
+            className="absolute right-3 top-1/2 -translate-y-1/2 text-slate-500 hover:text-slate-300 cursor-pointer"
+            aria-label="Clear search"
+          >
+            <X className="w-3 h-3" />
+          </button>
+        )}
+      </div>
+
+      {/* Inline delete confirmation */}
+      {confirmDeleteRun && (
+        <div className="mx-1 p-3 rounded-lg bg-red-950/50 border border-red-500/30 space-y-2 text-xs">
+          <p className="text-red-200 font-medium">
+            Delete{" "}
+            <span className="font-mono">
+              {confirmDeleteRun.name || confirmDeleteRun.run_id}
             </span>
-            Active Runs
+            ?
           </p>
-          {activeRuns.map((run) => (
-            <Link
-              key={run.run_id}
-              href={`/run/${run.run_id}`}
-              className="block px-3 py-2 rounded-lg text-sm hover:bg-white/5 transition-colors group bg-emerald-500/5 border border-emerald-500/10"
+          <p className="text-[11px] text-red-300/80">
+            This permanently removes its database record, checkpoints, and output files.
+          </p>
+          {requiresAdminKey && (
+            <input
+              type="password"
+              value={adminKey}
+              onChange={(e) => setAdminKey(e.target.value)}
+              placeholder="Admin API key"
+              className="w-full bg-slate-900/80 border border-red-500/30 rounded px-2.5 py-1 text-xs text-slate-200 placeholder-slate-500 outline-none"
+            />
+          )}
+          {deleteError && (
+            <p className="text-[11px] text-red-400">{deleteError}</p>
+          )}
+          <div className="flex items-center justify-end gap-2 pt-1">
+            <button
+              type="button"
+              onClick={() => {
+                setConfirmDeleteRun(null);
+                setDeleteError(null);
+                setAdminKey("");
+              }}
+              className="px-2 py-1 rounded bg-white/5 hover:bg-white/10 text-slate-300 cursor-pointer"
             >
-              <div className="flex items-center justify-between gap-2">
-                <span className="text-slate-300 font-mono text-xs truncate group-hover:text-indigo-300 transition-colors">
-                  {run.run_id}
-                </span>
-                <span className="text-[10px] font-medium px-1.5 py-0.5 rounded bg-emerald-500/10 text-emerald-400 border border-emerald-500/20 capitalize whitespace-nowrap">
-                  {run.status.replace("_", " ")}
-                </span>
-              </div>
-              <p className="text-xs text-slate-400 truncate mt-1 pl-1">
-                {run.directive?.slice(0, 50)}
-              </p>
-            </Link>
-          ))}
+              Cancel
+            </button>
+            <button
+              type="button"
+              disabled={deleting}
+              onClick={handleConfirmDelete}
+              className="px-2.5 py-1 rounded bg-red-600/80 hover:bg-red-600 text-white font-medium disabled:opacity-50 cursor-pointer"
+            >
+              {deleting ? "Deleting..." : "Delete"}
+            </button>
+          </div>
         </div>
       )}
 
-      <div className="space-y-1">
-        <p className="text-[10px] uppercase tracking-wider text-slate-500 font-semibold px-2 pb-1">
-          Past Runs
-        </p>
-        {pastRuns.length === 0 ? (
-          <div className="text-[11px] text-slate-600 px-2 py-1 italic">
-            No past runs yet.
-          </div>
-        ) : (
-          pastRuns.map((run) => (
-            <Link
-              key={run.run_id}
-              href={`/run/${run.run_id}`}
-              className="block px-3 py-2 rounded-lg text-sm hover:bg-white/5 transition-colors group"
-            >
-              <div className="flex items-center gap-2">
-                <span className="text-xs">
-                  {run.status === "failed"
-                    ? "❌"
-                    : run.is_approved === true
-                      ? "✅"
-                      : run.is_approved === false
-                        ? "❌"
-                        : "⏳"}
+      {runs.length === 0 ? (
+        <div className="p-4 text-center text-xs text-slate-500">
+          {query ? "No matching runs." : "No runs found."}
+        </div>
+      ) : (
+        <div className="space-y-4">
+          {activeRuns.length > 0 && (
+            <div className="space-y-1">
+              <p className="text-[10px] uppercase tracking-wider text-emerald-400 font-semibold px-2 pb-1 flex items-center gap-1.5">
+                <span className="relative flex h-1.5 w-1.5">
+                  <span className="animate-ping absolute inline-flex h-full w-full rounded-full bg-emerald-400 opacity-75" />
+                  <span className="relative inline-flex rounded-full h-1.5 w-1.5 bg-emerald-500" />
                 </span>
-                <span className="text-slate-300 font-mono text-xs truncate group-hover:text-indigo-300 transition-colors">
-                  {run.run_id}
-                </span>
-              </div>
-              <p className="text-xs text-slate-500 truncate mt-0.5 pl-5">
-                {run.directive?.slice(0, 50)}
+                Active Runs
               </p>
-            </Link>
-          ))
-        )}
-      </div>
+              {activeRuns.map((run) => (
+                <Link
+                  key={run.run_id}
+                  href={`/run/${run.run_id}`}
+                  className="block px-3 py-2 rounded-lg text-sm hover:bg-white/5 transition-colors group bg-emerald-500/5 border border-emerald-500/10"
+                >
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="text-slate-200 font-medium text-xs truncate group-hover:text-indigo-300 transition-colors">
+                      {run.name || run.run_id}
+                    </span>
+                    <span className="text-[10px] font-medium px-1.5 py-0.5 rounded bg-emerald-500/10 text-emerald-400 border border-emerald-500/20 capitalize whitespace-nowrap">
+                      {run.status.replace("_", " ")}
+                    </span>
+                  </div>
+                  {run.name && (
+                    <div className="text-[10px] font-mono text-slate-500 truncate">
+                      {run.run_id}
+                    </div>
+                  )}
+                  <p className="text-xs text-slate-400 truncate mt-1 pl-1">
+                    {run.directive?.slice(0, 50)}
+                  </p>
+                </Link>
+              ))}
+            </div>
+          )}
+
+          <div className="space-y-1">
+            <p className="text-[10px] uppercase tracking-wider text-slate-500 font-semibold px-2 pb-1">
+              Past Runs
+            </p>
+            {pastRuns.length === 0 ? (
+              <div className="text-[11px] text-slate-600 px-2 py-1 italic">
+                No past runs yet.
+              </div>
+            ) : (
+              pastRuns.map((run) => (
+                <div
+                  key={run.run_id}
+                  className="group relative flex items-start rounded-lg hover:bg-white/5 transition-colors"
+                >
+                  <Link
+                    href={`/run/${run.run_id}`}
+                    className="flex-1 min-w-0 px-3 py-2 text-sm"
+                  >
+                    <div className="flex items-center gap-2 pr-5">
+                      <span className="text-xs shrink-0">
+                        {run.status === "failed"
+                          ? "❌"
+                          : run.is_approved === true
+                            ? "✅"
+                            : run.is_approved === false
+                              ? "❌"
+                              : "⏳"}
+                      </span>
+                      <span className="text-slate-300 font-medium text-xs truncate group-hover:text-indigo-300 transition-colors">
+                        {run.name || run.run_id}
+                      </span>
+                    </div>
+                    {run.name && (
+                      <div className="text-[10px] font-mono text-slate-500 truncate pl-5">
+                        {run.run_id}
+                      </div>
+                    )}
+                    <p className="text-xs text-slate-500 truncate mt-0.5 pl-5">
+                      {run.summary || run.directive?.slice(0, 50)}
+                    </p>
+                  </Link>
+                  <button
+                    type="button"
+                    onClick={(e) => {
+                      e.preventDefault();
+                      e.stopPropagation();
+                      setDeleteError(null);
+                      setConfirmDeleteRun(run);
+                    }}
+                    title="Delete run"
+                    aria-label={`Delete run ${run.name || run.run_id}`}
+                    className="opacity-0 group-hover:opacity-100 focus:opacity-100 p-1.5 mt-1.5 mr-1.5 rounded text-slate-500 hover:text-red-400 hover:bg-red-500/10 transition-all cursor-pointer"
+                  >
+                    <Trash2 className="w-3.5 h-3.5" />
+                  </button>
+                </div>
+              ))
+            )}
+          </div>
+        </div>
+      )}
     </div>
   );
 }

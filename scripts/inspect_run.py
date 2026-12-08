@@ -21,6 +21,7 @@ import sys
 import sqlite3
 import argparse
 from langgraph.checkpoint.sqlite import SqliteSaver
+from src.web.db import get_run_by_id, resolve_run_id
 
 def main():
     """
@@ -63,6 +64,8 @@ def main():
     thread_ids.sort(reverse=True)
     
     selected_thread_id = args.thread_id
+    if selected_thread_id:
+        selected_thread_id = resolve_run_id(args.db_path, selected_thread_id) or selected_thread_id
     
     # List runs and prompt the user if they didn't specify a thread-id
     if not selected_thread_id or args.list:
@@ -71,6 +74,7 @@ def main():
         for idx, tid in enumerate(thread_ids):
             config = {"configurable": {"thread_id": tid}}
             checkpoint_tuple = saver.get(config)
+            run_meta = get_run_by_id(args.db_path, tid) or {}
             directive = "N/A"
             if checkpoint_tuple:
                 channel_values = checkpoint_tuple.get("channel_values", {})
@@ -79,8 +83,11 @@ def main():
                 if len(directive) > 60:
                     directive = directive[:57] + "..."
             runs.append((tid, directive))
-            print(f"[{idx + 1}] Thread: {tid}")
+            name_suffix = f" ({run_meta['name']})" if run_meta.get("name") else ""
+            print(f"[{idx + 1}] Thread: {tid}{name_suffix}")
             print(f"    Directive: {directive}")
+            if run_meta.get("summary"):
+                print(f"    Summary: {run_meta['summary']}")
             print("-" * 50)
             
         if args.list:
@@ -111,10 +118,16 @@ def main():
         sys.exit(1)
         
     channel_values = checkpoint_tuple.get("channel_values", {})
+    run_meta = get_run_by_id(args.db_path, selected_thread_id) or {}
     
     print("\n" + "=" * 60)
     print(f"         RUN OVERVIEW: {selected_thread_id}")
+    if run_meta.get("name"):
+        print(f"         NAME: {run_meta['name']}")
     print("=" * 60)
+    if run_meta.get("summary"):
+        print(f"\n* Summary:")
+        print(f"  {run_meta['summary']}")
     
     print(f"\n* User Directive:")
     print(f"  {channel_values.get('user_directive', 'N/A')}")

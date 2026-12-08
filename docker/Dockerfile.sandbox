@@ -26,4 +26,4 @@ WORKDIR /workspace
 ENV MNE_MEMMAP_MIN_SIZE=10M
 
 # Run Jupyter Kernel Gateway on start
-CMD ["jupyter", "kernelgateway", "--KernelGatewayApp.ip=0.0.0.0", "--KernelGatewayApp.port=8888"]
+CMD ["jupyter", "kernelgateway", "--KernelGatewayApp.ip=0.0.0.0", "--KernelGatewayApp.port=8888", "--KernelGatewayApp.list_kernels=True"]

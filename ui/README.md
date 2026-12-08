@@ -7,11 +7,11 @@ This is the Next.js/React frontend application for the EEG-ADK Multi-Agent Syste
 ## Key Features
 
 1. **Interactive File Browser**: Browse raw EEG recordings and BIDS directories dynamically inside the mounted `./data` host folder.
-2. **Analysis Setup Studio**: Configure subject directives and link previous runs' parameters seamlessly.
+2. **Analysis Setup Studio**: Assign an optional custom **Run Name**, enter an analysis directive (or drop a `.txt`/`.md` file), and select a previous run via the **searchable Reference Run** picker.
 3. **Real-time Event Streaming**: Powered by WebSockets to stream agent logs, execution phases, and Matplotlib base64 figures instantly.
-4. **Interactive Plan Review Card**: A custom Human-in-the-Loop review component to approve proposed plans or type corrective feedback.
-5. **State Hydration**: Queries the FastAPI backend to reload the exact state, chat history, and visual results when revisiting an active or past thread.
-6. **Multi-Pane Workspace Layout**: Displays an active run split into three parallel panes for Planning & Chat, Execution Logs (collapsible code trace blocks), and the Plot Gallery to track non-linear workflow execution.
+4. **Interactive Plan Review Card**: A custom Human-in-the-Loop review component to approve proposed plans or type corrective feedback for plan revision loops.
+5. **State Hydration & Run Management**: Queries the FastAPI backend to reload state, chat history, and plots when revisiting active or past runs; supports inline renaming, sidebar search, and permanent run deletion (with optional `ADMIN_API_KEY` confirmation).
+6. **Central Tabbed Workspace**: Organizes each session into **Summary** (default initial view for finished runs, showing the auto-generated short summary), **Chat & Planning**, **Code Execution**, **Generated Plots**, and **Final Report** (rendering LaTeX math, inline plot images, primary results first, and a collapsed **Detailed Audit & Provenance** section below).
 
 ---
 

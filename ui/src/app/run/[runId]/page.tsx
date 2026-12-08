@@ -8,16 +8,28 @@
  */
 
 import { useEffect, useCallback, useState } from "react";
-import { useParams } from "next/navigation";
+import { useParams, useRouter } from "next/navigation";
 import Link from "next/link";
 import { EegRuntimeProvider, useEegSession } from "@/providers/eeg-runtime";
 import { EegThread } from "@/components/eeg-thread";
 import { RunHistory } from "@/components/run-history";
 import { ReportViewer } from "@/components/report-viewer";
-import { cancelRun } from "@/lib/api";
+import { RunSummaryCard } from "@/components/run-summary-card";
+import { cancelRun, deleteRun, getAuthConfig, renameRun } from "@/lib/api";
 import { CodeTrace } from "@/components/code-trace";
 import { PlotGallery } from "@/components/plot-gallery";
-import { MessageSquare, Terminal, Image as ImageIcon, FileText, Lock } from "lucide-react";
+import {
+  MessageSquare,
+  Terminal,
+  Image as ImageIcon,
+  FileText,
+  Lock,
+  Sparkles,
+  Pencil,
+  Check,
+  X,
+  Trash2,
+} from "lucide-react";
 
 // Phase badge styling
 const phaseBadge: Record<string, { label: string; color: string }> = {
@@ -41,13 +53,39 @@ const phaseBadge: Record<string, { label: string; color: string }> = {
 
 function SessionContent() {
   const params = useParams();
+  const router = useRouter();
   const runId = params.runId as string;
-  const { connect, phase, cancel, codeBlocks, plots, messages } = useEegSession();
-  const [activeTab, setActiveTab] = useState<"chat" | "code" | "plots" | "report">("chat");
+  const {
+    connect,
+    phase,
+    cancel,
+    codeBlocks,
+    plots,
+    messages,
+    runName,
+    runSummary,
+    runDataPath,
+    runApproved,
+    runTimestamp,
+    setRunName,
+    setRunSummary,
+  } = useEegSession();
+  const [activeTab, setActiveTab] = useState<
+    "summary" | "chat" | "code" | "plots" | "report"
+  >("chat");
+  const [sidebarRefreshKey, setSidebarRefreshKey] = useState(0);
+  const [isEditingName, setIsEditingName] = useState(false);
+  const [draftName, setDraftName] = useState("");
+  const [nameError, setNameError] = useState<string | null>(null);
+  const [showDeleteConfirm, setShowDeleteConfirm] = useState(false);
+  const [requiresAdminKey, setRequiresAdminKey] = useState(false);
+  const [adminKey, setAdminKey] = useState("");
+  const [deleteError, setDeleteError] = useState<string | null>(null);
 
   const lastStatusMessage = [...messages]
     .reverse()
     .find((m) => m.type === "status");
+  const firstDirective = messages.find((m) => m.type === "user_submission")?.content;
 
   // Connect on mount
   useEffect(() => {
@@ -57,11 +95,17 @@ function SessionContent() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [runId]);
 
-  // Auto-switch tabs based on phase transitions
+  useEffect(() => {
+    getAuthConfig()
+      .then((cfg) => setRequiresAdminKey(cfg.delete_requires_admin_key))
+      .catch(() => {});
+  }, []);
+
+  // Auto-switch tabs based on phase transitions (summary is shown first for past/finished runs)
   /* eslint-disable react-hooks/set-state-in-effect */
   useEffect(() => {
-    if (phase === "completed") {
-      setActiveTab("report");
+    if (phase === "completed" || phase === "failed") {
+      setActiveTab("summary");
     } else if (phase === "executor") {
       setActiveTab("code");
     } else if (phase === "critic") {
@@ -81,6 +125,29 @@ function SessionContent() {
     }
   }, [cancel, runId]);
 
+  const handleSaveName = async () => {
+    setNameError(null);
+    try {
+      const res = await renameRun(runId, draftName.trim() || null);
+      setRunName(res.name);
+      setIsEditingName(false);
+      setSidebarRefreshKey((k) => k + 1);
+    } catch (e) {
+      setNameError(e instanceof Error ? e.message : "Failed to rename run");
+    }
+  };
+
+  const handleDelete = async () => {
+    setDeleteError(null);
+    try {
+      await deleteRun(runId, adminKey || undefined);
+      setShowDeleteConfirm(false);
+      router.push("/");
+    } catch (e) {
+      setDeleteError(e instanceof Error ? e.message : "Failed to delete run");
+    }
+  };
+
   const badge = phase ? phaseBadge[phase] : null;
   const isFinished = phase === "completed" || phase === "failed";
 
@@ -97,7 +164,7 @@ function SessionContent() {
           </Link>
         </div>
         <div className="flex-1 overflow-y-auto">
-          <RunHistory />
+          <RunHistory refreshKey={sidebarRefreshKey} />
         </div>
       </aside>
 
@@ -106,31 +173,157 @@ function SessionContent() {
         {/* Header */}
         <header className="border-b border-white/5 bg-slate-900/30 px-6 py-3 flex items-center gap-4 shrink-0">
           <div className="flex items-center gap-3 flex-1 min-w-0">
-            <h1 className="text-sm font-semibold text-slate-300 truncate">
-              <span className="text-slate-500">Run:</span>{" "}
-              <code className="font-mono text-indigo-400">{runId}</code>
-            </h1>
+            {isEditingName ? (
+              <div className="flex items-center gap-2 min-w-0">
+                <input
+                  type="text"
+                  value={draftName}
+                  onChange={(e) => setDraftName(e.target.value)}
+                  onKeyDown={(e) => {
+                    if (e.key === "Enter") handleSaveName();
+                    if (e.key === "Escape") setIsEditingName(false);
+                  }}
+                  placeholder="Enter run name..."
+                  autoFocus
+                  className="bg-slate-800 border border-indigo-500/40 rounded px-2.5 py-1 text-xs text-slate-100 outline-none w-56"
+                />
+                <button
+                  type="button"
+                  onClick={handleSaveName}
+                  className="p-1 rounded bg-indigo-500/20 text-indigo-300 hover:bg-indigo-500/30 cursor-pointer"
+                  aria-label="Save run name"
+                >
+                  <Check className="w-3.5 h-3.5" />
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setIsEditingName(false);
+                    setNameError(null);
+                  }}
+                  className="p-1 rounded bg-white/5 text-slate-400 hover:bg-white/10 cursor-pointer"
+                  aria-label="Cancel rename"
+                >
+                  <X className="w-3.5 h-3.5" />
+                </button>
+                {nameError && (
+                  <span className="text-xs text-red-400">{nameError}</span>
+                )}
+              </div>
+            ) : (
+              <div className="flex items-center gap-2 min-w-0">
+                <h1 className="text-sm font-semibold text-slate-200 truncate">
+                  <span className="text-slate-500">Run:</span>{" "}
+                  {runName ? (
+                    <>
+                      <span className="text-indigo-300">{runName}</span>{" "}
+                      <code className="font-mono text-xs text-slate-500">
+                        ({runId})
+                      </code>
+                    </>
+                  ) : (
+                    <code className="font-mono text-indigo-400">{runId}</code>
+                  )}
+                </h1>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setDraftName(runName || "");
+                    setNameError(null);
+                    setIsEditingName(true);
+                  }}
+                  title="Rename run"
+                  aria-label="Rename run"
+                  className="p-1 rounded text-slate-500 hover:text-indigo-300 hover:bg-white/5 transition-colors cursor-pointer"
+                >
+                  <Pencil className="w-3.5 h-3.5" />
+                </button>
+              </div>
+            )}
             {badge && (
               <span
-                className={`text-xs font-medium px-2.5 py-1 rounded-full ${badge.color}`}
+                className={`text-xs font-medium px-2.5 py-1 rounded-full shrink-0 ${badge.color}`}
               >
                 {badge.label}
               </span>
             )}
           </div>
-          {!isFinished && (
+          {!isFinished ? (
             <button
               onClick={handleCancel}
-              className="text-xs px-3 py-1.5 rounded-lg bg-red-600/20 text-red-400 hover:bg-red-600/30 border border-red-500/30 transition-all font-medium"
+              className="text-xs px-3 py-1.5 rounded-lg bg-red-600/20 text-red-400 hover:bg-red-600/30 border border-red-500/30 transition-all font-medium cursor-pointer"
             >
               Cancel
+            </button>
+          ) : (
+            <button
+              type="button"
+              onClick={() => {
+                setDeleteError(null);
+                setShowDeleteConfirm(true);
+              }}
+              className="flex items-center gap-1.5 text-xs px-3 py-1.5 rounded-lg bg-red-600/10 text-red-400 hover:bg-red-600/20 border border-red-500/20 transition-all font-medium cursor-pointer"
+            >
+              <Trash2 className="w-3.5 h-3.5" />
+              Delete
             </button>
           )}
         </header>
 
+        {showDeleteConfirm && (
+          <div className="border-b border-red-500/20 bg-red-950/30 px-6 py-3 flex flex-wrap items-center justify-between gap-3 text-xs">
+            <span className="text-red-200">
+              Permanently delete <strong>{runName || runId}</strong> and all its artifacts?
+            </span>
+            <div className="flex items-center gap-2">
+              {requiresAdminKey && (
+                <input
+                  type="password"
+                  value={adminKey}
+                  onChange={(e) => setAdminKey(e.target.value)}
+                  placeholder="Admin API key"
+                  className="bg-slate-900 border border-red-500/30 rounded px-2.5 py-1 text-xs text-slate-200 outline-none"
+                />
+              )}
+              {deleteError && (
+                <span className="text-red-400">{deleteError}</span>
+              )}
+              <button
+                type="button"
+                onClick={() => setShowDeleteConfirm(false)}
+                className="px-2.5 py-1 rounded bg-white/5 hover:bg-white/10 text-slate-300 cursor-pointer"
+              >
+                Cancel
+              </button>
+              <button
+                type="button"
+                onClick={handleDelete}
+                className="px-3 py-1 rounded bg-red-600 hover:bg-red-500 text-white font-medium cursor-pointer"
+              >
+                Confirm Delete
+              </button>
+            </div>
+          </div>
+        )}
+
         {/* Tab Navigation */}
         <div className="border-b border-white/5 bg-slate-900/10 px-6 py-2 flex items-center gap-2 shrink-0">
           <nav className="flex space-x-1" aria-label="Tabs">
+            {/* Summary Tab (shown for finished past runs) */}
+            {isFinished && (
+              <button
+                onClick={() => setActiveTab("summary")}
+                className={`flex items-center gap-2 px-4 py-2 rounded-lg text-xs font-semibold uppercase tracking-wider transition-all duration-200 border cursor-pointer ${
+                  activeTab === "summary"
+                    ? "bg-indigo-500/15 text-indigo-300 border-indigo-500/30 shadow-[0_0_12px_rgba(99,102,241,0.15)]"
+                    : "text-slate-400 hover:text-slate-200 hover:bg-slate-800/40 border-transparent"
+                }`}
+              >
+                <Sparkles className="w-4 h-4" />
+                Summary
+              </button>
+            )}
+
             {/* Chat Tab */}
             <button
               onClick={() => setActiveTab("chat")}
@@ -216,6 +409,25 @@ function SessionContent() {
 
         {/* Tab Content */}
         <div className="flex-1 overflow-hidden relative">
+          {activeTab === "summary" && isFinished && (
+            <div className="h-full overflow-y-auto p-6 max-w-4xl mx-auto">
+              <RunSummaryCard
+                runId={runId}
+                runName={runName}
+                summary={runSummary}
+                phase={phase === "failed" ? "failed" : "completed"}
+                dataPath={runDataPath}
+                directive={firstDirective}
+                isApproved={runApproved}
+                timestamp={runTimestamp}
+                codeCount={codeBlocks.length}
+                plotCount={plots.length}
+                onSummaryUpdated={(newSummary) => setRunSummary(newSummary)}
+                onSelectTab={setActiveTab}
+              />
+            </div>
+          )}
+
           {activeTab === "chat" && (
             <div className="h-full flex flex-col max-w-4xl mx-auto px-4 py-6">
               <div className="flex-1 overflow-hidden rounded-xl border border-white/5 bg-slate-900/20 backdrop-blur-sm shadow-xl flex flex-col">

@@ -28,7 +28,6 @@ dependencies = [
     "websocket-client",
     "langchain-google-genai",
     "pypdf",
-    "langchain-community",
     "langchain-huggingface",
     "sentence-transformers",
     "unstructured[pdf]",
@@ -36,7 +35,6 @@ dependencies = [
     "langchain-chroma",
     "docling",
     "langgraph-checkpoint-sqlite",
-    "duckduckgo-search",
     "ddgs"
 ]
 

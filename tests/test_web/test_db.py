@@ -2,7 +2,19 @@ import os
 import json
 import sqlite3
 import pytest
-from src.web.db import init_db, insert_run, update_run_status, list_runs, sync_past_runs
+from src.web.db import (
+    init_db,
+    insert_run,
+    update_run_status,
+    list_runs,
+    sync_past_runs,
+    mark_interrupted_runs,
+    resolve_run_id,
+    update_run_name,
+    update_run_summary,
+    search_runs,
+    delete_run,
+)
 
 @pytest.fixture
 def temp_db_path(tmp_path):
@@ -156,3 +168,149 @@ def test_sync_past_runs(temp_db_path, tmp_path):
     # Verify run 2 was NOT overwritten
     run2_db = next(r for r in runs if r["run_id"] == "run_20260702_100000_def")
     assert run2_db["directive"] == "Already in DB"
+
+
+def test_mark_interrupted_runs(temp_db_path):
+    """Verify non-terminal statuses become failed while completed/failed remain untouched."""
+    init_db(temp_db_path)
+
+    statuses = [
+        ("run_ingest", "ingest"),
+        ("run_planner", "planner"),
+        ("run_hitl", "awaiting_hitl"),
+        ("run_exec", "executor"),
+        ("run_critic", "critic"),
+        ("run_done", "completed"),
+        ("run_err", "failed"),
+    ]
+    for i, (run_id, status) in enumerate(statuses):
+        insert_run(
+            db_path=temp_db_path,
+            run_id=run_id,
+            timestamp=f"2026-07-15T10:0{i}:00",
+            directive=f"Directive {i}",
+            status=status,
+            is_approved=True if status == "completed" else None,
+            data_path="/mnt/data/subj.fif",
+        )
+
+    updated = mark_interrupted_runs(temp_db_path)
+    assert updated == 5
+
+    by_id = {r["run_id"]: r["status"] for r in list_runs(temp_db_path)}
+    assert by_id["run_ingest"] == "failed"
+    assert by_id["run_planner"] == "failed"
+    assert by_id["run_hitl"] == "failed"
+    assert by_id["run_exec"] == "failed"
+    assert by_id["run_critic"] == "failed"
+    assert by_id["run_done"] == "completed"
+    assert by_id["run_err"] == "failed"
+
+
+def test_init_db_migrates_legacy_schema(temp_db_path):
+    """Verify init_db adds name and summary columns to an existing runs_index table."""
+    conn = sqlite3.connect(temp_db_path)
+    conn.execute(
+        """
+        CREATE TABLE runs_index (
+            run_id TEXT PRIMARY KEY,
+            timestamp TEXT NOT NULL,
+            directive TEXT NOT NULL,
+            status TEXT NOT NULL,
+            is_approved INTEGER,
+            data_path TEXT NOT NULL
+        )
+        """
+    )
+    conn.commit()
+    conn.close()
+
+    init_db(temp_db_path)
+    conn = sqlite3.connect(temp_db_path)
+    cols = {row[1] for row in conn.execute("PRAGMA table_info(runs_index)").fetchall()}
+    conn.close()
+    assert "name" in cols
+    assert "summary" in cols
+
+
+def test_resolve_and_update_run_name_and_summary(temp_db_path):
+    """Verify run naming, case-insensitive resolution, duplicate rejection, and summary updates."""
+    init_db(temp_db_path)
+    insert_run(
+        db_path=temp_db_path,
+        run_id="run_20260715_100000_aaa",
+        timestamp="2026-07-15T10:00:00",
+        directive="ERP N400 analysis",
+        status="completed",
+        is_approved=True,
+        data_path="/mnt/data/ds004408",
+        name="n400-baseline",
+        summary="Short summary for N400 baseline.",
+    )
+    insert_run(
+        db_path=temp_db_path,
+        run_id="run_20260715_110000_bbb",
+        timestamp="2026-07-15T11:00:00",
+        directive="Sensor PSD analysis",
+        status="completed",
+        is_approved=False,
+        data_path="/mnt/data/sample.fif",
+    )
+
+    assert resolve_run_id(temp_db_path, "run_20260715_100000_aaa") == "run_20260715_100000_aaa"
+    assert resolve_run_id(temp_db_path, "N400-BASELINE") == "run_20260715_100000_aaa"
+    assert resolve_run_id(temp_db_path, "missing") is None
+
+    with pytest.raises(ValueError, match="already exists"):
+        update_run_name(temp_db_path, "run_20260715_110000_bbb", "N400-Baseline")
+
+    assert update_run_name(temp_db_path, "run_20260715_110000_bbb", "psd-run") is True
+    assert update_run_summary(temp_db_path, "run_20260715_110000_bbb", "PSD computed.") is True
+    assert resolve_run_id(temp_db_path, "psd-run") == "run_20260715_110000_bbb"
+
+
+def test_search_runs_and_delete_run(temp_db_path):
+    """Verify multi-token search filtering and full deletion including checkpoints."""
+    init_db(temp_db_path)
+    conn = sqlite3.connect(temp_db_path)
+    conn.execute("CREATE TABLE checkpoints (thread_id TEXT, data TEXT)")
+    conn.execute("CREATE TABLE writes (thread_id TEXT, data TEXT)")
+    conn.execute("INSERT INTO checkpoints VALUES ('run_a', 'cp')")
+    conn.execute("INSERT INTO writes VALUES ('run_a', 'wr')")
+    conn.commit()
+    conn.close()
+
+    insert_run(
+        db_path=temp_db_path,
+        run_id="run_a",
+        timestamp="2026-07-15T10:00:00",
+        directive="Auditory sensor PSD",
+        status="completed",
+        is_approved=True,
+        data_path="/mnt/data/ds004408",
+        name="auditory-psd",
+        summary="Computed Welch PSD across 19 subjects.",
+    )
+    insert_run(
+        db_path=temp_db_path,
+        run_id="run_b",
+        timestamp="2026-07-15T11:00:00",
+        directive="Source localization",
+        status="failed",
+        is_approved=False,
+        data_path="/mnt/data/ds004408",
+        name="source-run",
+    )
+
+    assert len(search_runs(temp_db_path, q="welch auditory")) == 1
+    assert search_runs(temp_db_path, q="auditory", approved_only=True)[0]["run_id"] == "run_a"
+    assert len(search_runs(temp_db_path, status="failed")) == 1
+
+    assert delete_run(temp_db_path, "run_a") is True
+    assert delete_run(temp_db_path, "run_a") is False
+    assert [r["run_id"] for r in list_runs(temp_db_path)] == ["run_b"]
+
+    conn = sqlite3.connect(temp_db_path)
+    assert conn.execute("SELECT * FROM checkpoints WHERE thread_id = 'run_a'").fetchall() == []
+    assert conn.execute("SELECT * FROM writes WHERE thread_id = 'run_a'").fetchall() == []
+    conn.close()

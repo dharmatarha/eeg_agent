@@ -2,6 +2,7 @@ import os
 import json
 import logging
 from langchain_core.tools import tool
+from src.web.db import resolve_run_id
 
 logger = logging.getLogger("eeg_agent.tools.reference_run_reader")
 
@@ -13,18 +14,26 @@ def read_reference_run_file(filename: str, reference_thread_id: str) -> str:
     
     Parameters:
       - filename (str): The name of the file to read (e.g., 'analysis_pipeline.py', 'final_report.md', or 'run_memory.json').
-      - reference_thread_id (str): The unique thread ID of the reference run (e.g., 'run_YYYYMMDD_HHMMSS_uuid').
+      - reference_thread_id (str): The unique thread ID (e.g., 'run_YYYYMMDD_HHMMSS_uuid') or custom run name of the reference run.
     """
     logger.info("Reading file %s from reference run %s", filename, reference_thread_id)
     if filename not in ["run_memory.json", "analysis_pipeline.py", "final_report.md"]:
         return json.dumps({"error": f"Unsupported file name: {filename}. Only 'run_memory.json', 'analysis_pipeline.py', and 'final_report.md' are supported."})
         
     project_root = os.path.abspath(os.path.join(os.path.dirname(__file__), "..", ".."))
-    file_path = os.path.abspath(os.path.join(project_root, "output", reference_thread_id, filename))
+    db_path = os.path.join(project_root, "logs", "checkpoints.sqlite")
+    resolved_id = reference_thread_id
+    try:
+        if os.path.exists(db_path):
+            resolved_id = resolve_run_id(db_path, reference_thread_id) or reference_thread_id
+    except Exception as e:
+        logger.debug("Could not resolve reference run identifier '%s': %s", reference_thread_id, e)
+
+    output_dir = os.path.abspath(os.path.join(project_root, "output"))
+    file_path = os.path.abspath(os.path.join(output_dir, resolved_id, filename))
     
     # Security check: ensure path is within the output directory
-    output_dir = os.path.abspath(os.path.join(project_root, "output"))
-    if not file_path.startswith(output_dir):
+    if os.path.commonpath([output_dir, file_path]) != output_dir:
         return json.dumps({"error": "Access denied: Path is outside the output directory."})
         
     if not os.path.exists(file_path):
@@ -35,7 +44,7 @@ def read_reference_run_file(filename: str, reference_thread_id: str) -> str:
             content = f.read()
         return json.dumps({
             "filename": filename,
-            "reference_thread_id": reference_thread_id,
+            "reference_thread_id": resolved_id,
             "content": content
         }, indent=2)
     except Exception as e:

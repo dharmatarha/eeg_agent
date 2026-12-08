@@ -15,7 +15,8 @@ import logging
 import hashlib
 import time
 from dotenv import load_dotenv
-from langchain_community.document_loaders import DirectoryLoader, TextLoader
+from pypdf import PdfReader
+from langchain_core.documents import Document
 from langchain_text_splitters import RecursiveCharacterTextSplitter
 from langchain_chroma import Chroma
 try:
@@ -32,6 +33,32 @@ from src.utils.logging_config import setup_logging
 from src import config
 
 logger = logging.getLogger("eeg_agent.ingest")
+
+
+def load_pdf_fallback(pdf_path: str) -> list[Document]:
+    """Load a PDF file page-by-page via pypdf into LangChain Documents."""
+    reader = PdfReader(pdf_path)
+    docs: list[Document] = []
+    for idx, page in enumerate(reader.pages):
+        docs.append(
+            Document(
+                page_content=page.extract_text() or "",
+                metadata={"source": pdf_path, "page": idx},
+            )
+        )
+    return docs
+
+
+def _load_text_docs(base_dir: str, suffixes: tuple[str, ...]) -> list[Document]:
+    """Recursively load UTF-8 text files matching suffixes into LangChain Documents."""
+    docs: list[Document] = []
+    for root, _, files in os.walk(base_dir):
+        for fname in sorted(files):
+            if fname.lower().endswith(suffixes):
+                full_path = os.path.join(root, fname)
+                with open(full_path, "r", encoding="utf-8", errors="replace") as f:
+                    docs.append(Document(page_content=f.read(), metadata={"source": full_path}))
+    return docs
 
 def generate_summary(doc_text: str, llm) -> str:
     """
@@ -179,11 +206,8 @@ def ingest_scientific_papers(articles_dir, db_dir, embeddings, llm, force=False)
         # Fallback to standard PDF loading if docling failed or returned no chunks
         if not chunks:
             try:
-                from langchain_community.document_loaders import PyPDFLoader
-                from langchain_core.documents import Document
                 logger.info("Running fallback PDF loader for %s...", file_basename)
-                loader = PyPDFLoader(pdf_path)
-                docs = loader.load()
+                docs = load_pdf_fallback(pdf_path)
                 chunk_size = int(config.get_val("ingestion.articles.chunk_size"))
                 chunk_overlap = int(config.get_val("ingestion.articles.chunk_overlap"))
                 splitter = RecursiveCharacterTextSplitter(chunk_size=chunk_size, chunk_overlap=chunk_overlap)
@@ -357,11 +381,8 @@ def ingest_books(books_dir, db_dir, embeddings, force=False):
         # Fallback to standard PDF loading if docling failed or returned no chunks
         if not chunks:
             try:
-                from langchain_community.document_loaders import PyPDFLoader
-                from langchain_core.documents import Document
                 logger.info("Running fallback PDF loader for %s...", file_basename)
-                loader = PyPDFLoader(pdf_path)
-                docs = loader.load()
+                docs = load_pdf_fallback(pdf_path)
                 chunk_size = int(config.get_val("ingestion.books.chunk_size"))
                 chunk_overlap = int(config.get_val("ingestion.books.chunk_overlap"))
                 splitter = RecursiveCharacterTextSplitter(chunk_size=chunk_size, chunk_overlap=chunk_overlap)
@@ -430,10 +451,7 @@ def ingest_api_docs(api_docs_dir, db_dir, embeddings, force=False):
         logger.warning("API docs directory '%s' does not exist.", api_docs_dir)
         return
         
-    txt_loader = DirectoryLoader(api_docs_dir, glob="**/*.txt", loader_cls=TextLoader)
-    md_loader = DirectoryLoader(api_docs_dir, glob="**/*.md", loader_cls=TextLoader)
-    
-    docs = txt_loader.load() + md_loader.load()
+    docs = _load_text_docs(api_docs_dir, (".txt", ".md"))
     
     if not docs:
         logger.info("No TXT/MD files found in mne_python_docs/.")

@@ -22,9 +22,22 @@ kernel_id = None
 def get_or_create_kernel():
     global kernel_id
     headers = {"Authorization": f"token {TOKEN}"} if TOKEN else {}
-    
+
+    # 1. Verify cached kernel_id directly (works even when listing kernels is disabled)
+    if kernel_id:
+        logger.debug("Verifying cached Jupyter kernel %s at %s...", kernel_id, GATEWAY_URL)
+        try:
+            req = urllib.request.Request(f"{GATEWAY_URL}/api/kernels/{kernel_id}", headers=headers)
+            with urllib.request.urlopen(req) as response:
+                json.loads(response.read().decode())
+                logger.info("Reusing existing Jupyter kernel: %s", kernel_id)
+                return kernel_id
+        except urllib.error.URLError as e:
+            logger.warning("Cached Jupyter kernel %s is no longer available (%s); resetting.", kernel_id, e)
+            kernel_id = None
+
     logger.debug("Checking for active Jupyter kernels at %s...", GATEWAY_URL)
-    # Try to list existing kernels
+    # 2. Try to list existing kernels (e.g., across backend restarts)
     try:
         req = urllib.request.Request(f"{GATEWAY_URL}/api/kernels", headers=headers)
         with urllib.request.urlopen(req) as response:
@@ -33,11 +46,11 @@ def get_or_create_kernel():
                 kernel_id = kernels[0]['id']
                 logger.info("Reusing existing Jupyter kernel: %s", kernel_id)
                 return kernel_id
-    except urllib.error.URLError:
-        pass
+    except urllib.error.URLError as e:
+        logger.debug("Could not list Jupyter kernels (%s); will create a new kernel.", e)
         
     logger.info("Creating a new Jupyter kernel...")
-    # Create new kernel if none exist
+    # 3. Create new kernel if none exist
     req = urllib.request.Request(f"{GATEWAY_URL}/api/kernels", headers=headers, method="POST")
     try:
         with urllib.request.urlopen(req) as response:
@@ -68,12 +81,14 @@ def stateful_jupyter_exec(code_string: str) -> str:
     if TOKEN:
         ws_url += f"?token={TOKEN}"
         
+    global kernel_id
     logger.debug("Connecting to WebSocket gateway at %s...", WS_GATEWAY_URL)
     try:
         # Set socket connection timeout to 60 seconds
         ws = websocket.create_connection(ws_url, timeout=60)
     except Exception as e:
         logger.error("WebSocket connection failed: %s", e)
+        kernel_id = None
         return json.dumps({"logs": f"WebSocket connection failed: {e}", "error": True, "images": []})
     
     # Configure total execution timeout

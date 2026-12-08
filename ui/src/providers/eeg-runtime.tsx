@@ -32,6 +32,13 @@ import type { EegMessage, RunPhase, ServerEvent } from "@/lib/types";
 
 interface EegSessionContext {
   runId: string | null;
+  runName: string | null;
+  runSummary: string | null;
+  runDataPath: string | null;
+  runApproved: boolean | null;
+  runTimestamp: string | null;
+  setRunName: (name: string | null) => void;
+  setRunSummary: (summary: string | null) => void;
   phase: RunPhase | null;
   isConnected: boolean;
   /** Connect to a run's WebSocket stream. */
@@ -49,6 +56,13 @@ interface EegSessionContext {
 
 const SessionCtx = createContext<EegSessionContext>({
   runId: null,
+  runName: null,
+  runSummary: null,
+  runDataPath: null,
+  runApproved: null,
+  runTimestamp: null,
+  setRunName: () => {},
+  setRunSummary: () => {},
   phase: null,
   isConnected: false,
   connect: async () => {},
@@ -76,6 +90,11 @@ export function EegRuntimeProvider({ children }: { children: ReactNode }) {
   const [isRunning, setIsRunning] = useState(false);
   const [phase, setPhase] = useState<RunPhase | null>(null);
   const [runId, setRunId] = useState<string | null>(null);
+  const [runName, setRunName] = useState<string | null>(null);
+  const [runSummary, setRunSummary] = useState<string | null>(null);
+  const [runDataPath, setRunDataPath] = useState<string | null>(null);
+  const [runApproved, setRunApproved] = useState<boolean | null>(null);
+  const [runTimestamp, setRunTimestamp] = useState<string | null>(null);
   const [isConnected, setIsConnected] = useState(false);
   const wsRef = useRef<WsClient | null>(null);
 
@@ -246,6 +265,9 @@ export function EegRuntimeProvider({ children }: { children: ReactNode }) {
       case "completed":
         setPhase("completed");
         setIsRunning(false);
+        if (event.summary) {
+          setRunSummary(event.summary);
+        }
         addOrUpdateMessage({
           id,
           role: "assistant",
@@ -285,6 +307,22 @@ export function EegRuntimeProvider({ children }: { children: ReactNode }) {
         const runState = await getRunState(newRunId);
         const now = new Date();
         const initialMessages: EegMessage[] = [];
+        const memoryObj =
+          runState.memory && typeof runState.memory === "object"
+            ? (runState.memory as Record<string, unknown>)
+            : null;
+        setRunId(runState.run_id || newRunId);
+        setRunName(runState.name ?? null);
+        setRunSummary(runState.summary ?? null);
+        setRunDataPath(runState.state?.data_path ?? null);
+        setRunApproved(
+          typeof runState.state?.is_approved === "boolean"
+            ? runState.state.is_approved
+            : null
+        );
+        setRunTimestamp(
+          typeof memoryObj?.timestamp === "string" ? memoryObj.timestamp : null
+        );
 
         // Always hydrate the user directive if available
         // Always hydrate the user directive if available
@@ -496,6 +534,13 @@ export function EegRuntimeProvider({ children }: { children: ReactNode }) {
 
   const sessionCtx: EegSessionContext = {
     runId,
+    runName,
+    runSummary,
+    runDataPath,
+    runApproved,
+    runTimestamp,
+    setRunName,
+    setRunSummary,
     phase,
     isConnected,
     connect,

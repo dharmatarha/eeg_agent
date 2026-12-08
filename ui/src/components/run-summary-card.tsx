@@ -1,0 +1,197 @@
+"use client";
+
+/**
+ * RunSummaryCard — Displays the concise auto-generated summary and key metadata
+ * as the landing view for past completed/failed runs.
+ */
+
+import { useState } from "react";
+import Link from "next/link";
+import {
+  Sparkles,
+  FileText,
+  Image as ImageIcon,
+  Terminal,
+  GitBranch,
+  RefreshCw,
+} from "lucide-react";
+import { regenerateRunSummary } from "@/lib/api";
+
+interface RunSummaryCardProps {
+  runId: string;
+  runName: string | null;
+  summary: string | null;
+  phase: "completed" | "failed";
+  dataPath: string | null;
+  directive?: string;
+  isApproved: boolean | null;
+  timestamp: string | null;
+  codeCount: number;
+  plotCount: number;
+  onSummaryUpdated: (summary: string) => void;
+  onSelectTab: (tab: "summary" | "chat" | "code" | "plots" | "report") => void;
+}
+
+export function RunSummaryCard({
+  runId,
+  runName,
+  summary,
+  phase,
+  dataPath,
+  directive,
+  isApproved,
+  timestamp,
+  codeCount,
+  plotCount,
+  onSummaryUpdated,
+  onSelectTab,
+}: RunSummaryCardProps) {
+  const [regenerating, setRegenerating] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+
+  const handleRegenerate = async () => {
+    setRegenerating(true);
+    setError(null);
+    try {
+      const res = await regenerateRunSummary(runId);
+      onSummaryUpdated(res.summary);
+    } catch (e) {
+      setError(e instanceof Error ? e.message : "Failed to regenerate summary");
+    } finally {
+      setRegenerating(false);
+    }
+  };
+
+  return (
+    <div className="space-y-6">
+      <div className="rounded-xl border border-white/10 bg-slate-900/60 backdrop-blur overflow-hidden shadow-xl">
+        <div className="px-6 py-4 bg-gradient-to-r from-indigo-600/20 via-purple-600/15 to-cyan-600/15 border-b border-white/10 flex items-center justify-between gap-4">
+          <div className="min-w-0">
+            <div className="flex items-center gap-2">
+              <Sparkles className="w-4 h-4 text-indigo-400 shrink-0" />
+              <h2 className="text-base font-semibold text-slate-100 truncate">
+                {runName || runId}
+              </h2>
+              {phase === "completed" ? (
+                <span
+                  className={`text-[11px] font-medium px-2 py-0.5 rounded-full border ${
+                    isApproved
+                      ? "bg-emerald-500/15 text-emerald-300 border-emerald-500/30"
+                      : "bg-amber-500/15 text-amber-300 border-amber-500/30"
+                  }`}
+                >
+                  {isApproved ? "QA Approved" : "Completed (Needs Review)"}
+                </span>
+              ) : (
+                <span className="text-[11px] font-medium px-2 py-0.5 rounded-full border bg-red-500/15 text-red-300 border-red-500/30">
+                  Failed / Interrupted
+                </span>
+              )}
+            </div>
+            {runName && (
+              <p className="text-xs font-mono text-slate-400 mt-1">{runId}</p>
+            )}
+          </div>
+
+          {phase === "completed" && (
+            <button
+              type="button"
+              onClick={handleRegenerate}
+              disabled={regenerating}
+              className="flex items-center gap-1.5 text-xs px-3 py-1.5 rounded-lg bg-white/5 hover:bg-white/10 text-slate-300 border border-white/10 transition-colors disabled:opacity-50 cursor-pointer shrink-0"
+            >
+              <RefreshCw
+                className={`w-3.5 h-3.5 ${regenerating ? "animate-spin" : ""}`}
+              />
+              {regenerating ? "Generating..." : "Regenerate Summary"}
+            </button>
+          )}
+        </div>
+
+        <div className="p-6 space-y-5">
+          <div>
+            <h3 className="text-xs font-semibold uppercase tracking-wider text-slate-400 mb-2">
+              Run Summary
+            </h3>
+            <p className="text-sm text-slate-200 leading-relaxed bg-slate-950/50 border border-white/5 rounded-lg p-4">
+              {summary || "No summary recorded for this run."}
+            </p>
+            {error && (
+              <p className="text-xs text-red-400 mt-2">{error}</p>
+            )}
+          </div>
+
+          <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 text-xs">
+            <div className="rounded-lg border border-white/5 bg-slate-950/40 p-3">
+              <div className="text-slate-500 mb-1">Dataset</div>
+              <div className="font-mono text-slate-300 truncate" title={dataPath || undefined}>
+                {dataPath || "N/A"}
+              </div>
+            </div>
+            <div className="rounded-lg border border-white/5 bg-slate-950/40 p-3">
+              <div className="text-slate-500 mb-1">Timestamp</div>
+              <div className="text-slate-300">
+                {timestamp ? new Date(timestamp).toLocaleString() : "N/A"}
+              </div>
+            </div>
+            <div className="rounded-lg border border-white/5 bg-slate-950/40 p-3">
+              <div className="text-slate-500 mb-1">Artifacts</div>
+              <div className="text-slate-300">
+                {codeCount} code block(s) • {plotCount} plot(s)
+              </div>
+            </div>
+          </div>
+
+          {directive && (
+            <div>
+              <h3 className="text-xs font-semibold uppercase tracking-wider text-slate-400 mb-1.5">
+                Original Directive
+              </h3>
+              <p className="text-xs text-slate-300 bg-slate-950/30 border border-white/5 rounded-lg p-3 whitespace-pre-wrap">
+                {directive}
+              </p>
+            </div>
+          )}
+
+          <div className="pt-2 border-t border-white/5 flex flex-wrap items-center gap-2.5">
+            {phase === "completed" && (
+              <button
+                type="button"
+                onClick={() => onSelectTab("report")}
+                className="flex items-center gap-1.5 px-3.5 py-2 rounded-lg text-xs font-medium bg-cyan-500/15 text-cyan-300 border border-cyan-500/25 hover:bg-cyan-500/25 transition-colors cursor-pointer"
+              >
+                <FileText className="w-3.5 h-3.5" />
+                View Full Report
+              </button>
+            )}
+            <button
+              type="button"
+              onClick={() => onSelectTab("plots")}
+              className="flex items-center gap-1.5 px-3.5 py-2 rounded-lg text-xs font-medium bg-emerald-500/10 text-emerald-300 border border-emerald-500/20 hover:bg-emerald-500/20 transition-colors cursor-pointer"
+            >
+              <ImageIcon className="w-3.5 h-3.5" />
+              View Plots ({plotCount})
+            </button>
+            <button
+              type="button"
+              onClick={() => onSelectTab("code")}
+              className="flex items-center gap-1.5 px-3.5 py-2 rounded-lg text-xs font-medium bg-purple-500/10 text-purple-300 border border-purple-500/20 hover:bg-purple-500/20 transition-colors cursor-pointer"
+            >
+              <Terminal className="w-3.5 h-3.5" />
+              View Code ({codeCount})
+            </button>
+            {phase === "completed" && (
+              <Link
+                href={`/?ref=${encodeURIComponent(runId)}`}
+                className="ml-auto flex items-center gap-1.5 px-3.5 py-2 rounded-lg text-xs font-medium bg-indigo-500/15 text-indigo-300 border border-indigo-500/25 hover:bg-indigo-500/25 transition-colors"
+              >
+                <GitBranch className="w-3.5 h-3.5" />
+                Use as Reference Run
+              </Link>
+            )}
+          </div>
+        </div>
+      </div>
+    </div>
+  );
+}

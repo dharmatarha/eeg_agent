@@ -22,9 +22,9 @@ The primary goal of this multi-agent architecture is to mitigate the inherent in
 
 The system operates as a decoupled microservices architecture coordinated via a Docker network:
 
-* **`frontend` (Next.js client-server on port 3000):** A custom dark-themed dashboard written in TypeScript/React using `next/font/google` for optimized font rendering and `assistant-ui`'s `ExternalStoreRuntime`. Serves a responsive three-pane layout during active analysis to separate planning, execution logs, and visual plots.
-* **`backend` (FastAPI bridge on port 8000):** Coordinates the LangGraph state machine execution, WebSocket streaming of state transitions, REST API endpoints for browsing files, and state database checkpoints hydration.
-* **`sandbox` (Jupyter Kernel Gateway on port 8888):** Provides a stateful, isolated workspace containing MNE-Python, MNE-BIDS, and MNE-Connectivity. Retains variables and loaded datasets in RAM across multiple execution steps.
+* **`frontend` (Next.js client-server on port 3000):** A custom dark-themed dashboard written in TypeScript/React using `next/font/google` for optimized font rendering and `assistant-ui`'s `ExternalStoreRuntime`. Serves a central tabbed workspace separating **Summary** (shown first for finished runs), **Chat & Planning**, **Code Execution**, **Generated Plots**, and **Final Report** (primary results first with a collapsible **Detailed Audit & Provenance** appendix), alongside a searchable run-history sidebar.
+* **`backend` (FastAPI bridge on port 8000):** Coordinates the LangGraph state machine execution, WebSocket streaming of state transitions, REST API endpoints for browsing files, run naming/search/deletion, and state database checkpoints hydration.
+* **`sandbox` (Jupyter Kernel Gateway on port 8888):** Provides a stateful, isolated workspace containing MNE-Python, MNE-BIDS, and MNE-Connectivity (`--KernelGatewayApp.list_kernels=True`). Verifies and reuses active kernels so variables and loaded datasets remain in RAM across multiple execution steps.
 * **`chromadb` (Vector Store on port 8001):** Holds the RAG knowledge collections for paper methods and API syntax. The backend connects directly to its local persist directory, while standalone services can query it.
 
 ---
@@ -59,8 +59,8 @@ The following tools are registered via Google ADK to facilitate high-fidelity EE
 | **stateful\_jupyter\_exec** | code\_string (str) | Connects to a Dockerized Kernel Gateway via WebSocket. Returns text/plain (logs) and image/png (Base64 data). Runs data-loading in "Turn 1" and filtering in "Turn 2" while data remains safely in RAM. |
 | **metadata\_extractor** | file\_path (str) | A pre-written Python microservice using mne.io.read\_raw(..., preload=False).info to immediately dump channels, sampling frequency, and annotations to JSON. |
 | **bids\_inspector** | bids\_root (str) | A directory-scanning microservice that crawls subject structures, parses dataset configurations, and extracts representative MNE raw headers. |
-| **web\_search** | query (str) | DuckDuckGo search API client to query API docs or troubleshoot error messages inside the sandbox. |
-| **read\_reference\_run\_file** | run\_id (str), filename (str) | Inspects previous reference runs' code execution scripts and final reports to reuse parameters. |
+| **web\_search** | query (str) | `ddgs` DuckDuckGo search client to query API docs or troubleshoot error messages inside the sandbox. |
+| **read\_reference\_run\_file** | filename (str), reference\_thread\_id (str) | Inspects previous reference runs' code execution scripts and final reports (resolving by Run ID or custom Run Name) to reuse parameters. |
 
 ---
 
@@ -70,7 +70,7 @@ The practical deployment of the system follows a **Human-in-the-Loop (HITL)** st
 
 **Step 1: Data & Task Ingestion**
 * The researcher opens the web dashboard, browses files mounted under `data/`, and selects a file or BIDS root.
-* The researcher types a high-level natural language directive and (optionally) selects a past Run ID to reference.
+* The researcher optionally enters a custom **Run Name**, writes a high-level natural language directive, and uses the searchable **Reference Run** picker if reusing parameters from a past run.
 
 **Step 2: Analysis Planning & RAG Research**
 * The **Planner Agent** scans file metadata for triggers, channel lists, and sampling rates.
@@ -91,9 +91,9 @@ The practical deployment of the system follows a **Human-in-the-Loop (HITL)** st
 * The Critic visually audits the plots. If artifacts persist, the Critic rejects the state and demands a re-run with revised processing options.
 
 **Step 6: Reporting & Synthesis**
-* Upon Critic approval, the graph consolidates all actions into a final data package.
-* The researcher receives processed datasets, visual plots, a standalone compiled Python script (`output/analysis_pipeline.py`), and a comprehensive audit report (`output/final_report.md`).
-* Active and past runs can be inspected or navigated at any time in the Web UI sidebar or via the `scripts/inspect_run.py` CLI utility.
+* Upon Critic approval, the graph consolidates all actions into a final data package, including an auto-generated short run summary.
+* The researcher receives processed datasets, visual plots, a standalone compiled Python script (`output/{thread_id}/analysis_pipeline.py`), and a reader-first audit report (`output/{thread_id}/final_report.md`) whose primary Executive Summary and Methods/Results are presented ahead of the collapsible Detailed Audit & Provenance appendix.
+* Active and past runs can be searched, renamed, inspected on the **Summary** tab, or deleted via the Web UI sidebar or inspected via the `scripts/inspect_run.py` CLI utility.
 
 ---
 
@@ -112,6 +112,8 @@ Create a `.env` file at the root of the project:
 ```env
 GOOGLE_API_KEY=your_google_api_key_here
 EEG_DATA_DIR=./data
+# Optional: gate DELETE /api/runs/{run_id} behind X-Admin-Key
+# ADMIN_API_KEY=your_admin_secret
 ```
 
 ### **2. Prepare Data and RAG Vector Database**

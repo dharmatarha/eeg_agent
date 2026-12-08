@@ -64,3 +64,18 @@ def test_read_reference_run_file_exception(mock_exists):
     result = json.loads(result_str)
     assert "error" in result
     assert "Permission denied" in result["error"]
+
+
+@patch("src.tools.reference_run_reader.resolve_run_id", return_value="run_20260715_resolved")
+@patch("os.path.exists", return_value=True)
+def test_read_reference_run_file_resolves_name(mock_exists, mock_resolve):
+    file_content = "# resolved pipeline"
+    with patch("builtins.open", mock_open(read_data=file_content)):
+        result_str = read_reference_run_file.invoke({
+            "filename": "analysis_pipeline.py",
+            "reference_thread_id": "my-named-run",
+        })
+
+    result = json.loads(result_str)
+    assert result["reference_thread_id"] == "run_20260715_resolved"
+    assert result["content"] == file_content

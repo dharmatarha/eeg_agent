@@ -23,6 +23,7 @@ export type ServerEvent =
   | {
       type: "completed";
       thread_id: string;
+      summary?: string | null;
       artifacts?: {
         report?: string;
         pipeline?: string;
@@ -80,12 +81,16 @@ export interface RunSummary {
   directive: string;
   status: string;
   is_approved: boolean | null;
+  data_path?: string;
+  name?: string | null;
+  summary?: string | null;
 }
 
 export interface CreateRunRequest {
   data_path: string;
   directive: string;
   reference_run_id?: string;
+  name?: string;
 }
 
 export interface CreateRunResponse {
@@ -93,6 +98,7 @@ export interface CreateRunResponse {
   data_path: string;
   container_data_path: string;
   is_bids: boolean;
+  name?: string | null;
 }
 
 // ---------------------------------------------------------------------------

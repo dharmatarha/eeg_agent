@@ -8,6 +8,7 @@ from dotenv import load_dotenv
 from src.graph.workflow import build_workflow
 from src.tools.metadata_extractor import metadata_extractor
 from src.utils.logging_config import setup_logging
+from src.web.db import init_db, insert_run, resolve_run_id
 
 logger = logging.getLogger("eeg_agent.main")
 
@@ -49,9 +50,17 @@ def main():
             logger.error("Failed to read directive file: %s", e)
             sys.exit(1)
             
-    ref_run_id = input("\nEnter a previous Run ID (Thread ID) to reference (optional, press ENTER to skip): ").strip()
+    run_name = input("\nEnter an optional name for this run (press ENTER to skip): ").strip() or None
+    db_path = os.path.abspath(os.path.join(os.path.dirname(__file__), "logs", "checkpoints.sqlite"))
+    init_db(db_path)
+    if run_name and resolve_run_id(db_path, run_name):
+        print(f"Error: Run name '{run_name}' is already in use.")
+        sys.exit(1)
+
+    ref_input = input("\nEnter a previous Run ID or Run Name to reference (optional, press ENTER to skip): ").strip()
     reference_run_memory = None
-    if ref_run_id:
+    if ref_input:
+        ref_run_id = resolve_run_id(db_path, ref_input) or ref_input
         ref_dir = os.path.abspath(os.path.join(os.path.dirname(__file__), "output", ref_run_id))
         ref_memory_path = os.path.join(ref_dir, "run_memory.json")
         if os.path.exists(ref_memory_path):
@@ -190,7 +199,20 @@ def main():
     print("\n=== Workflow Completed ===")
     
     from src.web.finalize import finalize_run
-    result = finalize_run(app, config, thread_id, directive)
+    result = finalize_run(app, config, thread_id, directive, run_name=run_name)
+
+    final_state_values = app.get_state(config).values
+    insert_run(
+        db_path=db_path,
+        run_id=thread_id,
+        timestamp=datetime.now().isoformat(),
+        directive=directive,
+        status="completed",
+        is_approved=final_state_values.get("is_approved"),
+        data_path=container_data_path,
+        name=run_name,
+        summary=result.get("summary"),
+    )
     
     logger.info("All output artifacts saved to %s", result["output_dir"])
     print(f"Output saved to: {result['output_dir']}")

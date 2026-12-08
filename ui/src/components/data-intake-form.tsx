@@ -12,6 +12,7 @@
 
 import { useCallback, useEffect, useState } from "react";
 import { useRouter } from "next/navigation";
+import { Search, X } from "lucide-react";
 import { browseData, createRun, listRuns } from "@/lib/api";
 import type { FileTreeNode, RunSummary } from "@/lib/types";
 
@@ -109,21 +110,29 @@ export function DataIntakeForm() {
   const [loading, setLoading] = useState(true);
 
   const [selectedPath, setSelectedPath] = useState<string | null>(null);
+  const [runName, setRunName] = useState("");
   const [directive, setDirective] = useState("");
   const [referenceRun, setReferenceRun] = useState("");
+  const [refQuery, setRefQuery] = useState("");
+  const [searchResults, setSearchResults] = useState<RunSummary[] | null>(null);
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
-  // Fetch data tree and past runs on mount
+  // Fetch data tree and completed runs on mount
   useEffect(() => {
     async function load() {
+      const params = new URLSearchParams(window.location.search);
+      const refParam = params.get("ref");
       try {
         const [browseResult, runList] = await Promise.all([
           browseData(),
-          listRuns(),
+          listRuns({ status: "completed" }),
         ]);
         setTree(browseResult.tree);
         setRuns(runList);
+        if (refParam) {
+          setReferenceRun(refParam);
+        }
       } catch (e) {
         setError(`Failed to connect to server: ${e}`);
       } finally {
@@ -132,6 +141,22 @@ export function DataIntakeForm() {
     }
     load();
   }, []);
+
+  // Debounced backend search for reference runs
+  useEffect(() => {
+    const trimmed = refQuery.trim();
+    if (!trimmed) {
+      return;
+    }
+    const timer = setTimeout(() => {
+      listRuns({ q: trimmed, status: "completed" })
+        .then(setSearchResults)
+        .catch(() => {});
+    }, 200);
+    return () => clearTimeout(timer);
+  }, [refQuery]);
+
+  const displayedRefRuns = refQuery.trim() ? (searchResults ?? runs) : runs;
 
   // Drag-and-drop directive file
   const handleDrop = useCallback((e: React.DragEvent) => {
@@ -159,6 +184,7 @@ export function DataIntakeForm() {
         data_path: selectedPath,
         directive: directive.trim(),
         reference_run_id: referenceRun || undefined,
+        name: runName.trim() || undefined,
       });
       router.push(`/run/${result.run_id}`);
     } catch (e) {
@@ -227,31 +253,113 @@ export function DataIntakeForm() {
         </p>
       </div>
 
-      {/* --- Reference Run Selector --- */}
+      {/* --- Optional Run Name --- */}
       <div>
         <label
-          htmlFor="reference-run"
+          htmlFor="run-name"
+          className="block text-sm font-semibold text-slate-300 mb-2"
+        >
+          🏷️ Run Name{" "}
+          <span className="font-normal text-slate-500">(optional)</span>
+        </label>
+        <input
+          id="run-name"
+          type="text"
+          value={runName}
+          onChange={(e) => setRunName(e.target.value)}
+          placeholder="e.g., ds004408-sensor-bsc-v1"
+          className="w-full bg-slate-800/50 border border-white/10 rounded-lg px-4 py-2.5 text-sm text-slate-200 placeholder-slate-500 focus:ring-2 focus:ring-indigo-500/50 focus:border-indigo-500/50 outline-none"
+        />
+      </div>
+
+      {/* --- Searchable Reference Run Picker --- */}
+      <div>
+        <label
+          htmlFor="reference-run-search"
           className="block text-sm font-semibold text-slate-300 mb-2"
         >
           🔗 Reference Run{" "}
           <span className="font-normal text-slate-500">(optional)</span>
         </label>
-        <select
-          id="reference-run"
-          value={referenceRun}
-          onChange={(e) => setReferenceRun(e.target.value)}
-          className="w-full bg-slate-800/50 border border-white/10 rounded-lg px-4 py-2.5 text-sm text-slate-200 focus:ring-2 focus:ring-indigo-500/50 focus:border-indigo-500/50 outline-none"
-        >
-          <option value="">None</option>
-          {runs
-            .filter((run) => run.status === "completed")
-            .map((run) => (
-              <option key={run.run_id} value={run.run_id}>
-                {run.run_id} — {run.directive?.slice(0, 60)}
-                {run.is_approved ? " ✅" : ""}
-              </option>
-            ))}
-        </select>
+
+        {referenceRun && (
+          <div className="mb-2 flex items-center justify-between gap-2 px-3 py-2 rounded-lg bg-indigo-500/15 border border-indigo-500/30 text-xs text-indigo-200">
+            <span className="truncate">
+              Selected:{" "}
+              <strong>
+                {runs.find((r) => r.run_id === referenceRun)?.name || referenceRun}
+              </strong>{" "}
+              {runs.find((r) => r.run_id === referenceRun)?.name && (
+                <code className="font-mono text-indigo-300/80">
+                  ({referenceRun})
+                </code>
+              )}
+            </span>
+            <button
+              type="button"
+              onClick={() => setReferenceRun("")}
+              className="text-indigo-300 hover:text-white p-0.5 cursor-pointer"
+              aria-label="Clear reference run"
+            >
+              <X className="w-3.5 h-3.5" />
+            </button>
+          </div>
+        )}
+
+        <div className="relative mb-2">
+          <Search className="w-3.5 h-3.5 text-slate-500 absolute left-3 top-1/2 -translate-y-1/2" />
+          <input
+            id="reference-run-search"
+            type="text"
+            value={refQuery}
+            onChange={(e) => setRefQuery(e.target.value)}
+            placeholder="Search completed runs by name, ID, dataset, or summary..."
+            className="w-full bg-slate-800/50 border border-white/10 rounded-lg pl-9 pr-3 py-2 text-xs text-slate-200 placeholder-slate-500 focus:ring-2 focus:ring-indigo-500/50 focus:border-indigo-500/50 outline-none"
+          />
+        </div>
+
+        <div className="bg-slate-800/40 rounded-lg border border-white/10 max-h-44 overflow-y-auto divide-y divide-white/5">
+          {displayedRefRuns.length === 0 ? (
+            <p className="text-xs text-slate-500 text-center py-4">
+              No matching completed runs.
+            </p>
+          ) : (
+            displayedRefRuns.map((run) => {
+              const isSelected = referenceRun === run.run_id;
+              return (
+                <button
+                  key={run.run_id}
+                  type="button"
+                  onClick={() =>
+                    setReferenceRun(isSelected ? "" : run.run_id)
+                  }
+                  className={`w-full text-left px-3 py-2 transition-colors cursor-pointer ${
+                    isSelected
+                      ? "bg-indigo-500/20 text-indigo-200"
+                      : "hover:bg-white/5 text-slate-300"
+                  }`}
+                >
+                  <div className="flex items-center justify-between gap-2 text-xs">
+                    <span className="font-medium truncate">
+                      {run.name || run.run_id}
+                    </span>
+                    <span className="text-[11px] text-slate-400 shrink-0">
+                      {run.is_approved ? "✅" : ""}
+                    </span>
+                  </div>
+                  {run.name && (
+                    <div className="text-[10px] font-mono text-slate-500 truncate">
+                      {run.run_id}
+                    </div>
+                  )}
+                  <p className="text-[11px] text-slate-400 truncate mt-0.5">
+                    {run.summary || run.directive}
+                  </p>
+                </button>
+              );
+            })
+          )}
+        </div>
       </div>
 
       {/* --- Error Display --- */}
