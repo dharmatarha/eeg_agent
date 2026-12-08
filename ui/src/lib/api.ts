@@ -19,6 +19,7 @@ export interface RunStateResponse {
     data_path?: string;
     raw_metadata?: string;
     analysis_plan?: string;
+    plan_approved?: boolean;
     executed_code_blocks?: Array<{
       code: string;
       logs: string;
@@ -32,6 +33,10 @@ export interface RunStateResponse {
   memory?: unknown;
   /** True when the run was interrupted by a backend crash (e.g. OOM). */
   interrupted?: boolean;
+  plan_rejected?: boolean;
+  cancelled?: boolean;
+  failure_reason?: string | null;
+  error?: string | null;
 }
 
 /**

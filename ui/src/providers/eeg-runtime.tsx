@@ -304,6 +304,7 @@ export function EegRuntimeProvider({ children }: { children: ReactNode }) {
 
         case "critic_verdict":
           setPhase("critic");
+          setRunApproved(event.approved);
           addOrUpdateMessage({
             id,
             role: "assistant",
@@ -529,18 +530,29 @@ export function EegRuntimeProvider({ children }: { children: ReactNode }) {
           });
         }
 
+        const planApproved =
+          typeof runState.state?.plan_approved === "boolean"
+            ? runState.state.plan_approved
+            : Boolean(runState.state?.is_approved) ||
+              Boolean(runState.state?.executed_code_blocks?.length) ||
+              runState.phase === "executor" ||
+              runState.phase === "critic" ||
+              runState.phase === "completed";
+
         if (runState.state?.analysis_plan) {
-          const isApproved = runState.state.is_approved || false;
           initialMessages.push({
             id: `msg-plan-${Date.now()}`,
             role: "assistant",
-            type: isApproved ? "plan_ready" : "hitl_required",
+            type:
+              planApproved || runState.phase !== "awaiting_hitl"
+                ? "plan_ready"
+                : "hitl_required",
             content: runState.state.analysis_plan,
             timestamp: now,
           });
         }
 
-        if (runState.state?.is_approved) {
+        if (planApproved) {
           initialMessages.push({
             id: `msg-appr-${Date.now()}`,
             role: "user",
@@ -605,25 +617,41 @@ export function EegRuntimeProvider({ children }: { children: ReactNode }) {
           return;
         }
 
-        // Case B: Run is failed or was interrupted
+        // Case B: Run is failed, rejected, cancelled, or was interrupted
         if (runState.phase === "failed") {
           terminalPhaseRef.current = true;
           const wasPlanRejected =
-            runState.state?.is_approved === false &&
-            Boolean(runState.state?.analysis_plan) &&
-            !(runState.state?.executed_code_blocks?.length);
+            typeof runState.plan_rejected === "boolean"
+              ? runState.plan_rejected
+              : !runState.interrupted &&
+                !runState.cancelled &&
+                !runState.error &&
+                runState.state?.is_approved === false &&
+                Boolean(runState.state?.analysis_plan) &&
+                !(runState.state?.executed_code_blocks?.length);
           setPlanRejected(wasPlanRejected);
 
-          const interruptMsg = runState.interrupted
-            ? "⚠️ This run was interrupted (the backend process was terminated, likely due to an out-of-memory condition). The run cannot be resumed from this point — please start a new analysis."
-            : wasPlanRejected
-              ? "❌ Plan rejected by user."
+          let terminalType: "rejected" | "cancelled" | "error" = "error";
+          let terminalMsg: string;
+          if (wasPlanRejected) {
+            terminalType = "rejected";
+            terminalMsg = "❌ Plan rejected by user.";
+          } else if (runState.cancelled) {
+            terminalType = "cancelled";
+            terminalMsg = "Run cancelled.";
+          } else if (runState.interrupted) {
+            terminalMsg =
+              "⚠️ This run was interrupted (the backend process was terminated, likely due to an out-of-memory condition). The run cannot be resumed from this point — please start a new analysis.";
+          } else {
+            terminalMsg = runState.error
+              ? `❌ Run failed: ${runState.error}`
               : "❌ This run failed.";
+          }
           initialMessages.push({
             id: `msg-fail-${Date.now()}`,
             role: "assistant",
-            type: wasPlanRejected ? "rejected" : "error",
-            content: interruptMsg,
+            type: terminalType,
+            content: terminalMsg,
             timestamp: now,
           });
           setMessages(initialMessages);

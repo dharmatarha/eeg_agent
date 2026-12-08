@@ -336,3 +336,39 @@ def test_stateful_jupyter_exec_drains_cleanly_if_idle_missing(
         assert result["error"] is False
 
 
+@patch("urllib.request.urlopen")
+def test_get_or_create_kernel_passes_http_timeout_and_reads_dynamic_config(mock_urlopen, monkeypatch):
+    monkeypatch.setenv("GATEWAY_URL", "http://custom-sandbox:9999/")
+    monkeypatch.setenv("JUPYTER_TOKEN", "dyn-secret")
+    monkeypatch.setenv("SANDBOX_HTTP_TIMEOUT", "12.5")
+
+    mock_response = MagicMock()
+    mock_response.read.return_value = json.dumps([{"id": "dyn-kernel-1"}]).encode("utf-8")
+    mock_response.__enter__.return_value = mock_response
+    mock_urlopen.return_value = mock_response
+
+    kid = get_or_create_kernel()
+    assert kid == "dyn-kernel-1"
+    mock_urlopen.assert_called_once()
+    req = mock_urlopen.call_args.args[0]
+    assert req.full_url == "http://custom-sandbox:9999/api/kernels"
+    assert req.get_header("Authorization") == "token dyn-secret"
+    assert mock_urlopen.call_args.kwargs["timeout"] == 12.5
+
+
+@patch("src.tools.jupyter_exec.get_or_create_kernel")
+@patch("websocket.create_connection")
+def test_stateful_jupyter_exec_closes_ws_on_send_error(mock_create_connection, mock_get_kernel):
+    jupyter_exec_mod.kernel_id = "k1"
+    mock_get_kernel.return_value = "k1"
+    mock_ws = MagicMock()
+    mock_ws.send.side_effect = RuntimeError("broken pipe")
+    mock_create_connection.return_value = mock_ws
+
+    result = json.loads(stateful_jupyter_exec.invoke("print(1)"))
+    assert result["error"] is True
+    assert "broken pipe" in result["logs"]
+    mock_ws.close.assert_called_once()
+    assert jupyter_exec_mod.kernel_id is None
+
+

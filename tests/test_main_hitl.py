@@ -16,7 +16,7 @@ def test_cli_hitl_direct_approval():
     assert approved is True
     mock_app.stream.assert_called_once_with(initial_state, config=config)
     mock_app.update_state.assert_called_once_with(
-        config, {"is_approved": True, "planner_feedback": ""}
+        config, {"plan_approved": True, "planner_feedback": ""}
     )
 
 
@@ -40,11 +40,11 @@ def test_cli_hitl_revision_then_approval():
     assert mock_app.stream.call_args_list[1].args == (None,)
     assert mock_app.update_state.call_args_list[0].args == (
         config,
-        {"is_approved": False, "planner_feedback": "Use 1Hz highpass"},
+        {"plan_approved": False, "planner_feedback": "Use 1Hz highpass"},
     )
     assert mock_app.update_state.call_args_list[1].args == (
         config,
-        {"is_approved": True, "planner_feedback": ""},
+        {"plan_approved": True, "planner_feedback": ""},
     )
 
 
@@ -113,6 +113,7 @@ def test_cli_hitl_with_compiled_workflow_executes_executor_and_critic(
         "retry_count": 0,
         "critic_feedback": "",
         "is_approved": False,
+        "plan_approved": False,
         "planner_feedback": "",
         "rag_history": [],
         "executed_code_blocks": [],

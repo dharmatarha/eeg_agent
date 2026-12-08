@@ -584,9 +584,80 @@ class TestRunState:
                 _resolve_safe_run_dir(bad_id)
             assert exc_info.value.status_code == 400
 
+    def test_returns_distinct_failure_states_without_run_memory(self, client):
+        """Distinguishes plan_rejected, cancelled, error, and interrupted runs in /state."""
+        import src.web.server as server
+        from src.web.db import insert_run, mark_interrupted_runs
+
+        runs = [
+            ("run_fail_rejected", "failed", False, "plan_rejected"),
+            ("run_fail_cancelled", "failed", None, "cancelled"),
+            ("run_fail_error", "failed", None, "error: Boom"),
+            ("run_fail_interrupted", "executor", None, None),
+        ]
+        for idx, (rid, status, is_approved, reason) in enumerate(runs):
+            insert_run(
+                db_path=server.DB_PATH,
+                run_id=rid,
+                timestamp=f"2026-12-08T12:0{idx}:00",
+                directive=f"Directive {rid}",
+                status=status,
+                is_approved=is_approved,
+                data_path="/mnt/data/sample.fif",
+                failure_reason=reason,
+            )
+        mark_interrupted_runs(server.DB_PATH)
+
+        mock_graph = MagicMock()
+        mock_state = MagicMock()
+        mock_state.values = {
+            "user_directive": "Directive run_fail_rejected",
+            "data_path": "/mnt/data/sample.fif",
+            "analysis_plan": "Plan v1",
+            "plan_approved": False,
+        }
+        mock_graph.get_state.return_value = mock_state
+
+        with patch("src.web.server.build_workflow", return_value=mock_graph):
+            r_rej = client.get("/api/runs/run_fail_rejected/state").json()
+            assert r_rej["phase"] == "failed"
+            assert r_rej["plan_rejected"] is True
+            assert r_rej["interrupted"] is False
+            assert r_rej["cancelled"] is False
+            assert r_rej["state"]["analysis_plan"] == "Plan v1"
+
+            r_can = client.get("/api/runs/run_fail_cancelled/state").json()
+            assert r_can["cancelled"] is True
+            assert r_can["interrupted"] is False
+            assert r_can["plan_rejected"] is False
+
+            r_err = client.get("/api/runs/run_fail_error/state").json()
+            assert r_err["error"] == "Boom"
+            assert r_err["interrupted"] is False
+            assert r_err["plan_rejected"] is False
+
+            r_int = client.get("/api/runs/run_fail_interrupted/state").json()
+            assert r_int["interrupted"] is True
+            assert r_int["plan_rejected"] is False
+            assert r_int["cancelled"] is False
+
 
 class TestBackgroundExecution:
     """Tests to verify the background run_execution_loop and WebSocket state management."""
+
+    @pytest.fixture(autouse=True)
+    def _isolate_background_paths(self, tmp_path, monkeypatch):
+        """Ensure background execution tests never write to repo output/ or logs/."""
+        import src.web.server as server
+        from src.web.db import init_db
+
+        temp_output = tmp_path / "bg_output"
+        temp_output.mkdir()
+        temp_db = str(tmp_path / "bg_checkpoints.sqlite")
+        init_db(temp_db)
+        monkeypatch.setattr(server, "OUTPUT_DIR", str(temp_output))
+        monkeypatch.setattr(server, "DB_PATH", temp_db)
+        monkeypatch.setattr(server, "active_run", None)
 
     @pytest.mark.asyncio
     async def test_run_execution_loop_basic(self):
@@ -638,6 +709,7 @@ class TestBackgroundExecution:
 
             # Assert lock is released (active_run is cleared)
             assert server.active_run is None
+            assert os.path.isdir(os.path.join(server.OUTPUT_DIR, run_id))
 
             # Assert internal execution steps were triggered
             mock_build.assert_called_once()
@@ -714,6 +786,7 @@ class TestBackgroundExecution:
 
             # Assert lock is released (active_run is cleared)
             assert server.active_run is None
+            assert os.path.isdir(os.path.join(server.OUTPUT_DIR, run_id))
 
             # Assert internal execution steps were triggered:
             # - build_workflow once
@@ -727,11 +800,11 @@ class TestBackgroundExecution:
             # Assert update_state was called on the mock graph
             mock_graph.update_state.assert_any_call(
                 {"configurable": {"thread_id": run_id}},
-                {"is_approved": False, "planner_feedback": "please fix filter"}
+                {"plan_approved": False, "planner_feedback": "please fix filter"}
             )
             mock_graph.update_state.assert_any_call(
                 {"configurable": {"thread_id": run_id}},
-                {"is_approved": True, "planner_feedback": ""}
+                {"plan_approved": True, "planner_feedback": ""}
             )
 
     @pytest.mark.asyncio
@@ -822,13 +895,20 @@ class TestBackgroundExecution:
             await run_execution_loop(run_id)
 
         assert server.active_run is None
+        assert not os.path.exists(os.path.join(server.OUTPUT_DIR, run_id))
         mock_finalize.assert_not_called()
         sent_events = [call.args[0] for call in mock_ws.send_json.call_args_list]
         sent_types = [e["type"] for e in sent_events]
         assert "rejected" in sent_types
         assert "completed" not in sent_types
         mock_ws.close.assert_called_once_with(code=1000)
-        mock_status.assert_any_call(server.DB_PATH, run_id, RunPhase.FAILED.value, is_approved=False)
+        mock_status.assert_any_call(
+            server.DB_PATH,
+            run_id,
+            RunPhase.FAILED.value,
+            is_approved=False,
+            failure_reason="plan_rejected",
+        )
 
     @pytest.mark.asyncio
     async def test_run_execution_loop_streams_phase2_live_without_index_collision(self):

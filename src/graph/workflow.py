@@ -337,9 +337,11 @@ def approval_gate_node(state: AgentState, config=None):
     return {}
 
 def approval_router(state: AgentState):
-    is_approved = state.get("is_approved", False)
-    logger.info("Approval Router: checking plan approval. approved=%s", is_approved)
-    if is_approved:
+    plan_approved = state.get("plan_approved")
+    if plan_approved is None:
+        plan_approved = state.get("is_approved", False)
+    logger.info("Approval Router: checking plan approval. approved=%s", plan_approved)
+    if plan_approved:
         return "executor"
     else:
         return "planner"

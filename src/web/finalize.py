@@ -394,4 +394,5 @@ def finalize_run(
         "memory_path": memory_path,
         "name": clean_name,
         "summary": summary,
+        "is_approved": state_data.get("is_approved", False),
     }

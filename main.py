@@ -47,11 +47,11 @@ def run_cli_hitl_loop(app, initial_state: dict, config: dict, input_fn=input) ->
 
         if action:
             logger.info("User requested plan revisions. Routing back to Planner...")
-            app.update_state(config, {"is_approved": False, "planner_feedback": action})
+            app.update_state(config, {"plan_approved": False, "planner_feedback": action})
             continue
 
         logger.info("Plan approved by user. Proceeding to Executor -> Critic...")
-        app.update_state(config, {"is_approved": True, "planner_feedback": ""})
+        app.update_state(config, {"plan_approved": True, "planner_feedback": ""})
         return True
 
 
@@ -181,6 +181,7 @@ def main():
         "retry_count": 0,
         "critic_feedback": "",
         "is_approved": False,
+        "plan_approved": False,
         "planner_feedback": "",
         "rag_history": [],
         "executed_code_blocks": []
@@ -209,9 +210,11 @@ def main():
             is_approved=False,
             data_path=container_data_path,
             name=run_name,
+            failure_reason="plan_rejected",
         )
         return
 
+    os.makedirs(os.path.abspath(os.path.join(os.path.dirname(__file__), "output", thread_id)), exist_ok=True)
     logger.info("Resuming execution (Executor -> Critic)...")
     
     final_state = None

@@ -15,25 +15,25 @@ graph TD
         HostData["Raw Data Directory<br/>(./data)"]
         HostOut["Outputs Directory<br/>(./output)"]
         HostLogs["State Database / Checkpoints<br/>(./logs)"]
+        HostChroma["Chroma DB & Docstore<br/>(./chroma_data)"]
     end
 
     subgraph "Containerized Services (Docker Compose Network)"
         Frontend["frontend Container<br/>(Node 20 / Next.js Server)"]
         Backend["backend Container<br/>(Python 3.12 / FastAPI Server)"]
         Sandbox["sandbox Container<br/>(Python 3.12 CPU / Optional GPU Jupyter Gateway)"]
-        Chroma["chromadb Container<br/>(Chroma DB Store)"]
     end
 
     Browser -->|HTTP / WebSockets| Frontend
     Browser -->|REST API / WebSockets on Port 8000| Backend
     Backend -->|REST / WebSocket on Port 8888| Sandbox
-    Backend -->|Local FS Read/Write| Chroma
 
     HostData -->|Mounted read-only| Backend
     HostData -->|Mounted read-only| Sandbox
     HostOut -->|Mounted read-write| Backend
     HostOut -->|Mounted read-write| Sandbox
     HostLogs -->|Mounted read-write| Backend
+    HostChroma -->|Mounted read-write| Backend
 ```
 
 ### 1. Agents
@@ -179,7 +179,7 @@ The system relies on an offline Chroma DB instance populated with academic paper
 ## Setup & Installation
 
 ### A. Run via Docker Compose (Recommended)
-This method launches all services together using containerized environments. It mounts `./data` (read-only), `./rag_docs` (read-only in `backend`), `./output` (read-write), `./logs` (read-write), `./chroma_data` (read-write, shared by both `backend` and `chromadb`), and a persistent `mne_data` volume (`/opt/mne_data`, pre-baked with `fsaverage` for template source-space workflows alongside `pooch`, `nibabel`, `h5io`, `edfio`, and `nilearn`). The default `sandbox` uses a slim CPU `python:3.12-slim` image running headless (`MPLBACKEND=Agg`) with Jupyter Kernel Gateway (`--KernelGatewayApp.list_kernels=True`) so execution kernels persist across steps.
+This method launches all services together using containerized environments. It mounts `./data` (read-only), `./rag_docs` (read-only in `backend`), `./output` (read-write), `./logs` (read-write), `./chroma_data` (mounted read-write in `backend` for embedded ChromaDB + docstore), and a persistent `mne_data` volume (`/opt/mne_data`, pre-baked with `fsaverage` for template source-space workflows alongside `pooch`, `nibabel`, `h5io`, `edfio`, and `nilearn`). The default `sandbox` uses a slim CPU `python:3.12-slim` image running headless (`MPLBACKEND=Agg`) with Jupyter Kernel Gateway (`--KernelGatewayApp.list_kernels=True`) so execution kernels persist across steps.
 
 1. **Configure Environment Variables**:
    Create a `.env` file in the root directory:
@@ -200,7 +200,6 @@ This method launches all services together using containerized environments. It 
    * *(Optional FreeSurfer)*: If individual-subject T1 MRI `recon-all` is needed, mount a host FreeSurfer installation read-only by adding `-f docker/docker-compose.freesurfer.yml`.
    * **Web Dashboard**: Access at [http://localhost:3000](http://localhost:3000) (for LAN/remote hosts, the UI automatically targets `<browser-host>:8000` unless `NEXT_PUBLIC_API_URL` is explicitly pinned).
    * **API Backend**: Runs on [http://localhost:8000](http://localhost:8000)
-   * **Chroma DB**: Runs internally, exposing port `8001` on host.
    * **Jupyter Sandbox**: Runs internally on port `8888`.
 
 ### B. Run via Local Workstation (Development Mode)

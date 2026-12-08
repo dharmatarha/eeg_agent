@@ -113,7 +113,12 @@ VERDICT RULES:
             for idx, block in enumerate(executed_code_blocks):
                 code = block.get("code", "")
                 if code:
-                    code_blocks_formatted.append(f"--- Code Block {idx + 1} ---\n{code}")
+                    iteration = block.get("iteration")
+                    status_label = "FAILED" if block.get("error", False) else "SUCCESS"
+                    iter_prefix = f"Iteration {iteration}, " if iteration is not None else ""
+                    code_blocks_formatted.append(
+                        f"--- {iter_prefix}Code Block {idx + 1} [{status_label}] ---\n{code}"
+                    )
             code_str = "\n\n".join(code_blocks_formatted)
 
         # Build a richer context string

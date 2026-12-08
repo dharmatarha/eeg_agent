@@ -372,6 +372,9 @@ def test_planner_node_retry_on_repetition_and_length(mock_get_planner):
 
 def test_approval_router():
     from src.graph.workflow import approval_router
+    assert approval_router({"plan_approved": True, "is_approved": False}) == "executor"
+    assert approval_router({"plan_approved": False, "is_approved": True}) == "planner"
+    # Legacy fallback when plan_approved is absent
     assert approval_router({"is_approved": True}) == "executor"
     assert approval_router({"is_approved": False}) == "planner"
     assert approval_router({}) == "planner"

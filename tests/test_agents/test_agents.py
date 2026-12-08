@@ -94,3 +94,24 @@ def test_critic_caps_attached_images(mock_get_llm):
     image_items = [c for c in human_content if c.get("type") == "image_url"]
     assert len(image_items) == 2
     assert "3 earlier plot(s) were omitted" in human_content[0]["text"]
+
+
+@patch("src.agents.critic.get_llm")
+def test_critic_formats_code_block_iteration_and_error_status(mock_get_llm):
+    mock_llm = MagicMock()
+    mock_llm.invoke.return_value = MagicMock(content="APPROVE")
+    mock_get_llm.return_value = mock_llm
+
+    critic = get_critic_agent()
+    critic({
+        "execution_logs": "ok",
+        "generated_plots": [],
+        "executed_code_blocks": [
+            {"code": "bad_call()", "iteration": 1, "error": True},
+            {"code": "good_call()", "iteration": 2, "error": False},
+        ],
+    })
+
+    human_text = mock_llm.invoke.call_args[0][0][1].content[0]["text"]
+    assert "--- Iteration 1, Code Block 1 [FAILED] ---\nbad_call()" in human_text
+    assert "--- Iteration 2, Code Block 2 [SUCCESS] ---\ngood_call()" in human_text

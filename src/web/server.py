@@ -688,7 +688,7 @@ async def _cancel_active_run(run_id: str, reason: str = "Run cancelled by user."
     if run.get("task"):
         run["task"].cancel()
     active_run = None
-    update_run_status(DB_PATH, resolved_id, RunPhase.FAILED.value)
+    update_run_status(DB_PATH, resolved_id, RunPhase.FAILED.value, failure_reason="cancelled")
     return resolved_id
 
 
@@ -726,7 +726,12 @@ async def run_execution_loop(run_id: str):
             run["initial_state"]["raw_metadata"] = raw_metadata
         except Exception as e:
             logger.error("Metadata extraction failed for run %s: %s", run_id, e)
-            update_run_status(DB_PATH, run_id, RunPhase.FAILED.value)
+            update_run_status(
+                DB_PATH,
+                run_id,
+                RunPhase.FAILED.value,
+                failure_reason=f"error: {str(e)}",
+            )
             await broadcast_event(
                 {
                     "type": "error",
@@ -739,7 +744,7 @@ async def run_execution_loop(run_id: str):
 
         # Build the graph
         logger.info("Building workflow for run %s in background...", run_id)
-        graph_app = build_workflow()
+        graph_app = build_workflow(db_path=DB_PATH)
         loop = asyncio.get_running_loop()
         cb = AgentProgressCallbackHandler(run_id, loop, broadcast_event)
         config = {
@@ -797,7 +802,7 @@ async def run_execution_loop(run_id: str):
                 logger.info("Run %s: HITL cancelled by client.", run_id)
                 run["phase"] = RunPhase.FAILED
                 run["cancelled"] = True
-                update_run_status(DB_PATH, run_id, RunPhase.FAILED.value)
+                update_run_status(DB_PATH, run_id, RunPhase.FAILED.value, failure_reason="cancelled")
                 await broadcast_event(
                     {"type": "cancelled", "thread_id": run_id, "message": "Run cancelled."}
                 )
@@ -806,7 +811,13 @@ async def run_execution_loop(run_id: str):
             if hitl_decision.get("decision") == "reject":
                 run["phase"] = RunPhase.FAILED
                 run["plan_rejected"] = True
-                update_run_status(DB_PATH, run_id, RunPhase.FAILED.value, is_approved=False)
+                update_run_status(
+                    DB_PATH,
+                    run_id,
+                    RunPhase.FAILED.value,
+                    is_approved=False,
+                    failure_reason="plan_rejected",
+                )
                 await broadcast_event(
                     {
                         "type": "rejected",
@@ -823,11 +834,11 @@ async def run_execution_loop(run_id: str):
                 graph_app.update_state(
                     {"configurable": {"thread_id": run_id}},
                     {
-                        "is_approved": False,
+                        "plan_approved": False,
                         "planner_feedback": feedback,
                     },
                 )
-                update_run_status(DB_PATH, run_id, RunPhase.PLANNING.value, is_approved=False)
+                update_run_status(DB_PATH, run_id, RunPhase.PLANNING.value)
                 await broadcast_event(
                     {
                         "type": "status",
@@ -841,12 +852,15 @@ async def run_execution_loop(run_id: str):
                 graph_app.update_state(
                     {"configurable": {"thread_id": run_id}},
                     {
-                        "is_approved": True,
+                        "plan_approved": True,
                         "planner_feedback": "",
                     },
                 )
-                update_run_status(DB_PATH, run_id, RunPhase.EXECUTING.value, is_approved=True)
+                update_run_status(DB_PATH, run_id, RunPhase.EXECUTING.value)
                 break
+
+        # Ensure the per-run sandbox output directory exists before Phase 3 execution
+        os.makedirs(os.path.join(OUTPUT_DIR, run_id), exist_ok=True)
 
         # --- Phase 3: Executor → Critic loop (streamed live) ---
         await broadcast_event(
@@ -925,7 +939,7 @@ async def run_execution_loop(run_id: str):
                 is_approved = node_data.get("is_approved", False)
                 if not cb.saw_chain_events:
                     run["phase"] = RunPhase.REVIEWING
-                update_run_status(DB_PATH, run_id, RunPhase.REVIEWING.value)
+                update_run_status(DB_PATH, run_id, RunPhase.REVIEWING.value, is_approved=is_approved)
 
                 await broadcast_event(
                     {
@@ -993,6 +1007,7 @@ async def run_execution_loop(run_id: str):
             run.get("name"),
         )
         await asyncio.to_thread(prune_intermediate_checkpoints, DB_PATH, run_id)
+        update_run_status(DB_PATH, run_id, RunPhase.COMPLETED.value, is_approved=result.get("is_approved"))
 
         if result.get("summary"):
             update_run_summary(DB_PATH, run_id, result["summary"])
@@ -1014,7 +1029,7 @@ async def run_execution_loop(run_id: str):
 
     except asyncio.CancelledError:
         logger.warning("Run %s background task was cancelled.", run_id)
-        update_run_status(DB_PATH, run_id, RunPhase.FAILED.value)
+        update_run_status(DB_PATH, run_id, RunPhase.FAILED.value, failure_reason="cancelled")
         if not run.get("cancelled"):
             try:
                 await broadcast_event(
@@ -1025,7 +1040,12 @@ async def run_execution_loop(run_id: str):
     except Exception as e:
         logger.error("Run %s failed: %s", run_id, e, exc_info=True)
         run["error"] = str(e)
-        update_run_status(DB_PATH, run_id, RunPhase.FAILED.value)
+        update_run_status(
+            DB_PATH,
+            run_id,
+            RunPhase.FAILED.value,
+            failure_reason=f"error: {str(e)}",
+        )
         try:
             await broadcast_event({"type": "error", "message": str(e)})
         except Exception:
@@ -1110,6 +1130,7 @@ async def create_run(req: CreateRunRequest):
         "retry_count": 0,
         "critic_feedback": "",
         "is_approved": False,
+        "plan_approved": False,
         "planner_feedback": "",
         "rag_history": [],
         "executed_code_blocks": [],
@@ -1229,7 +1250,7 @@ async def get_run_state(run_id: str):
         # Hydrate state from checkpointer
         state_values = {}
         try:
-            graph_app = build_workflow()
+            graph_app = build_workflow(db_path=DB_PATH)
             config = {"configurable": {"thread_id": resolved_id}}
             state = graph_app.get_state(config)
             if state and state.values:
@@ -1304,25 +1325,69 @@ async def get_run_state(run_id: str):
             }
         )
 
-    # Check the SQLite runs_index for interrupted/crashed runs
+    # Check the SQLite runs_index for failed / rejected / cancelled / interrupted runs
     if run_record:
+        state_values: dict[str, Any] = {}
+        try:
+            graph_app = build_workflow(db_path=DB_PATH)
+            config = {"configurable": {"thread_id": resolved_id}}
+            state = graph_app.get_state(config)
+            if state and state.values:
+                state_values = {
+                    k: v
+                    for k, v in state.values.items()
+                    if k not in ("reference_run",)
+                }
+        except Exception as e:
+            logger.debug("Failed to hydrate failed run checkpoint for %s: %s", resolved_id, e)
+
+        state_values.setdefault("user_directive", run_record["directive"])
+        state_values.setdefault("data_path", run_record["data_path"])
+
+        failure_reason = run_record.get("failure_reason")
+        plan_rejected = (
+            failure_reason == "plan_rejected"
+            or (
+                failure_reason is None
+                and run_record.get("is_approved") is False
+                and bool(state_values.get("analysis_plan"))
+                and not state_values.get("executed_code_blocks")
+            )
+        )
+        cancelled = failure_reason == "cancelled"
+        interrupted = (
+            failure_reason == "interrupted"
+            or (
+                failure_reason is None
+                and run_record.get("is_approved") is None
+                and not plan_rejected
+            )
+        )
+        error_msg = (
+            failure_reason[len("error: "):]
+            if isinstance(failure_reason, str) and failure_reason.startswith("error: ")
+            else None
+        )
+
         run_summary = run_record.get("summary") or build_fallback_summary(
             directive=run_record["directive"],
             data_path=run_record["data_path"],
             is_approved=run_record.get("is_approved"),
-            code_count=0,
-            plot_count=0,
+            code_count=len(state_values.get("executed_code_blocks", [])),
+            plot_count=len(state_values.get("generated_plots", [])),
+            critic_feedback=state_values.get("critic_feedback", ""),
         )
         return JSONResponse(content={
             "run_id": resolved_id,
             "name": run_record.get("name"),
             "summary": run_summary,
             "phase": "failed",
-            "state": {
-                "user_directive": run_record["directive"],
-                "data_path": run_record["data_path"],
-            },
-            "interrupted": True,
+            "state": state_values,
+            "interrupted": interrupted,
+            "plan_rejected": plan_rejected,
+            "cancelled": cancelled,
+            "failure_reason": failure_reason,
+            "error": error_msg,
         })
 
     raise HTTPException(status_code=404, detail=f"Run '{run_id}' not found.")

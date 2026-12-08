@@ -18,7 +18,8 @@ class AgentState(TypedDict):
     is_approved: bool
     retry_count: int
 
-    # Planner feedback (HITL plan revisions)
+    # Planner / HITL approval state
+    plan_approved: bool
     planner_feedback: str
 
     # Tracking & Audit

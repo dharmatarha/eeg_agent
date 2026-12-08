@@ -6,6 +6,7 @@ from src.web.db import (
     init_db,
     insert_run,
     update_run_status,
+    get_run_by_id,
     list_runs,
     sync_past_runs,
     mark_interrupted_runs,
@@ -198,6 +199,7 @@ def test_mark_interrupted_runs(temp_db_path):
     assert updated == 5
 
     by_id = {r["run_id"]: r["status"] for r in list_runs(temp_db_path)}
+    reasons_by_id = {r["run_id"]: r.get("failure_reason") for r in list_runs(temp_db_path)}
     assert by_id["run_ingest"] == "failed"
     assert by_id["run_planner"] == "failed"
     assert by_id["run_hitl"] == "failed"
@@ -205,6 +207,11 @@ def test_mark_interrupted_runs(temp_db_path):
     assert by_id["run_critic"] == "failed"
     assert by_id["run_done"] == "completed"
     assert by_id["run_err"] == "failed"
+    assert reasons_by_id["run_exec"] == "interrupted"
+    assert reasons_by_id["run_done"] is None
+
+    update_run_status(temp_db_path, "run_err", "failed", failure_reason="cancelled")
+    assert get_run_by_id(temp_db_path, "run_err")["failure_reason"] == "cancelled"
 
 
 def test_init_db_migrates_legacy_schema(temp_db_path):
@@ -231,6 +238,7 @@ def test_init_db_migrates_legacy_schema(temp_db_path):
     conn.close()
     assert "name" in cols
     assert "summary" in cols
+    assert "failure_reason" in cols
 
 
 def test_resolve_and_update_run_name_and_summary(temp_db_path):

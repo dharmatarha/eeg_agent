@@ -71,6 +71,7 @@ def _row_to_run_dict(row: tuple) -> Dict[str, Any]:
         "data_path": row[5],
         "name": row[6] if len(row) > 6 else None,
         "summary": row[7] if len(row) > 7 else None,
+        "failure_reason": row[8] if len(row) > 8 else None,
     }
 
 
@@ -93,7 +94,8 @@ def init_db(db_path: str) -> None:
                 is_approved INTEGER, -- NULL, 0 (False), or 1 (True)
                 data_path TEXT NOT NULL,
                 name TEXT,
-                summary TEXT
+                summary TEXT,
+                failure_reason TEXT
             )
         """)
         existing_cols = {
@@ -103,6 +105,8 @@ def init_db(db_path: str) -> None:
             conn.execute("ALTER TABLE runs_index ADD COLUMN name TEXT")
         if "summary" not in existing_cols:
             conn.execute("ALTER TABLE runs_index ADD COLUMN summary TEXT")
+        if "failure_reason" not in existing_cols:
+            conn.execute("ALTER TABLE runs_index ADD COLUMN failure_reason TEXT")
         conn.execute(
             """
             CREATE UNIQUE INDEX IF NOT EXISTS idx_runs_name_unique
@@ -122,6 +126,7 @@ def insert_run(
     data_path: str,
     name: Optional[str] = None,
     summary: Optional[str] = None,
+    failure_reason: Optional[str] = None,
 ) -> None:
     """Insert a new run record into the database."""
     approved_val = None
@@ -133,10 +138,10 @@ def insert_run(
         conn.execute(
             """
             INSERT OR REPLACE INTO runs_index 
-            (run_id, timestamp, directive, status, is_approved, data_path, name, summary)
-            VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+            (run_id, timestamp, directive, status, is_approved, data_path, name, summary, failure_reason)
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
             """,
-            (run_id, timestamp, directive, status, approved_val, data_path, clean_name, summary)
+            (run_id, timestamp, directive, status, approved_val, data_path, clean_name, summary, failure_reason)
         )
         logger.info("Inserted/updated run %s into index with status: %s", run_id, status)
 
@@ -144,21 +149,25 @@ def update_run_status(
     db_path: str,
     run_id: str,
     status: str,
-    is_approved: Optional[bool] = None
+    is_approved: Optional[bool] = None,
+    failure_reason: Optional[str] = None,
 ) -> None:
-    """Update status and optionally is_approved for a run."""
+    """Update status and optionally is_approved / failure_reason for a run."""
+    assignments = ["status = ?"]
+    params: List[Any] = [status]
+    if is_approved is not None:
+        assignments.append("is_approved = ?")
+        params.append(1 if is_approved else 0)
+    if failure_reason is not None:
+        assignments.append("failure_reason = ?")
+        params.append(failure_reason)
+    params.append(run_id)
+
     with _db_connection(db_path) as conn:
-        if is_approved is not None:
-            approved_val = 1 if is_approved else 0
-            conn.execute(
-                "UPDATE runs_index SET status = ?, is_approved = ? WHERE run_id = ?",
-                (status, approved_val, run_id)
-            )
-        else:
-            conn.execute(
-                "UPDATE runs_index SET status = ? WHERE run_id = ?",
-                (status, run_id)
-            )
+        conn.execute(
+            f"UPDATE runs_index SET {', '.join(assignments)} WHERE run_id = ?",
+            params,
+        )
         logger.info("Updated run %s status to: %s", run_id, status)
 
 
@@ -241,7 +250,7 @@ def search_runs(
         clauses.append("is_approved = 1")
 
     sql = (
-        "SELECT run_id, timestamp, directive, status, is_approved, data_path, name, summary "
+        "SELECT run_id, timestamp, directive, status, is_approved, data_path, name, summary, failure_reason "
         "FROM runs_index"
     )
     if clauses:
@@ -269,7 +278,7 @@ def get_run_by_id(db_path: str, run_id: str) -> Optional[Dict[str, Any]]:
     try:
         with _db_connection(db_path) as conn:
             cursor = conn.execute(
-                "SELECT run_id, timestamp, directive, status, is_approved, data_path, name, summary "
+                "SELECT run_id, timestamp, directive, status, is_approved, data_path, name, summary, failure_reason "
                 "FROM runs_index WHERE run_id = ?",
                 (run_id,)
             )
@@ -407,7 +416,8 @@ def mark_interrupted_runs(db_path: str) -> int:
     try:
         with _db_connection(db_path) as conn:
             cursor = conn.execute(
-                "UPDATE runs_index SET status = 'failed' WHERE status NOT IN ('completed', 'failed')"
+                "UPDATE runs_index SET status = 'failed', failure_reason = COALESCE(failure_reason, 'interrupted') "
+                "WHERE status NOT IN ('completed', 'failed')"
             )
             count = cursor.rowcount if cursor.rowcount is not None else 0
             if count > 0:

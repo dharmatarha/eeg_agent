@@ -25,7 +25,7 @@ The system operates as a decoupled microservices architecture coordinated via a 
 * **`frontend` (Next.js client-server on port 3000):** A custom dark-themed dashboard written in TypeScript/React using `next/font/google` for optimized font rendering and `assistant-ui`'s `ExternalStoreRuntime`. Serves a central tabbed workspace separating **Summary** (shown first for finished runs), **Chat & Planning**, **Code Execution**, **Generated Plots**, and **Final Report** (primary results first with a collapsible **Detailed Audit & Provenance** appendix), alongside a searchable run-history sidebar.
 * **`backend` (FastAPI bridge on port 8000):** Python 3.12-slim service coordinating LangGraph state-machine execution, live WebSocket streaming (sequenced `seq` events, custom run-name resolution, and atomic log replay), configurable `CORS_ORIGINS`, REST endpoints for browsing files, run naming/search/deletion, SQLite checkpoint hydration, and optional `INSTALL_INGEST=true` Docling support.
 * **`sandbox` (Jupyter Kernel Gateway on port 8888):** Slim CPU `python:3.12-slim` default image (or optional CUDA image via `docker/docker-compose.gpu.yml` + `docker/Dockerfile.sandbox.gpu`) providing a stateful, isolated workspace containing `mne`, `mne-bids`, `mne-connectivity`, `mne-bids-pipeline`, `nibabel`, `pooch`, `h5io`, `edfio`, `nilearn`, headless `MPLBACKEND=Agg`, pre-baked `fsaverage`, and persistent kernels (`--KernelGatewayApp.list_kernels=True`).
-* **`chromadb` (Vector Store on port 8001):** Holds the RAG knowledge collections for paper methods and API syntax. The backend connects directly to its local persist directory, while standalone services can query it.
+* **Vector Knowledge Base (`./chroma_data`):** Embedded local ChromaDB + KV parent docstore mounted read-write into `backend`, holding the RAG knowledge collections for paper methods and MNE API syntax.
 
 ---
 
@@ -146,7 +146,7 @@ Optional overlays: add `-f docker/docker-compose.gpu.yml` for NVIDIA GPU sandbox
 * **Web Dashboard (Next.js)**: `http://localhost:3000` (auto-detects `<browser-host>:8000` on LAN unless `NEXT_PUBLIC_API_URL` is pinned)
 * **API Bridge (FastAPI)**: `http://localhost:8000`
 * **Sandbox Gateway (Jupyter)**: Runs internally on port `8888`
-* **Chroma DB Port**: Host-mapped to port `8001`
+* **Vector Knowledge Base**: Embedded local ChromaDB + docstore under `./chroma_data` (mounted into `backend`)
 
 ### **4. Run Locally (Workstation Development Mode)**
 If running outside containers:
