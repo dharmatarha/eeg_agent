@@ -6,7 +6,7 @@ from src.agents.planner import get_planner_agent
 from src.agents.executor import get_executor_agent
 from src.agents.critic import get_critic_agent, _prepare_critic_image
 
-@patch("src.agents.planner.create_react_agent")
+@patch("src.agents.planner.create_agent")
 @patch("src.agents.planner.get_llm")
 def test_get_planner_agent(mock_get_llm, mock_create):
     mock_get_llm.return_value = MagicMock()
@@ -14,7 +14,7 @@ def test_get_planner_agent(mock_get_llm, mock_create):
     agent = get_planner_agent(thread_id="run_abc")
     assert agent == "FakeAgent"
     mock_get_llm.assert_called_once_with(agent_type="text", temperature=0.1, role="planner")
-    prompt = mock_create.call_args.kwargs["prompt"]
+    prompt = mock_create.call_args.kwargs["system_prompt"]
     assert "mne-bids-pipeline" in prompt
     assert "nibabel" in prompt
     assert "pooch" in prompt
@@ -22,7 +22,7 @@ def test_get_planner_agent(mock_get_llm, mock_create):
     assert "24g" in prompt
     assert "300s" in prompt
 
-@patch("src.agents.executor.create_react_agent")
+@patch("src.agents.executor.create_agent")
 @patch("src.agents.executor.get_llm")
 def test_get_executor_agent(mock_get_llm, mock_create):
     mock_get_llm.return_value = MagicMock()
@@ -30,7 +30,7 @@ def test_get_executor_agent(mock_get_llm, mock_create):
     agent = get_executor_agent(thread_id="run_abc")
     assert agent == "FakeAgent"
     mock_get_llm.assert_called_once_with(agent_type="text", temperature=0.2, role="executor")
-    prompt = mock_create.call_args.kwargs["prompt"]
+    prompt = mock_create.call_args.kwargs["system_prompt"]
     assert "mne-bids-pipeline" in prompt
     assert "nibabel" in prompt
     assert "pooch" in prompt
@@ -115,3 +115,38 @@ def test_critic_formats_code_block_iteration_and_error_status(mock_get_llm):
     human_text = mock_llm.invoke.call_args[0][0][1].content[0]["text"]
     assert "--- Iteration 1, Code Block 1 [FAILED] ---\nbad_call()" in human_text
     assert "--- Iteration 2, Code Block 2 [SUCCESS] ---\ngood_call()" in human_text
+
+
+@patch("src.agents.critic.get_llm")
+@patch("src.agents.executor.create_agent")
+@patch("src.agents.executor.get_llm")
+@patch("src.agents.planner.create_agent")
+@patch("src.agents.planner.get_llm")
+def test_agents_incorporate_live_runtime_info(
+    mock_planner_llm,
+    mock_planner_create,
+    mock_exec_llm,
+    mock_exec_create,
+    mock_critic_llm,
+):
+    runtime_info = {"memory_limit": "16.0 GiB", "freesurfer_available": True}
+    mock_planner_llm.return_value = MagicMock()
+    mock_exec_llm.return_value = MagicMock()
+    mock_critic = MagicMock()
+    mock_critic.invoke.return_value = MagicMock(content="APPROVE")
+    mock_critic_llm.return_value = mock_critic
+
+    get_planner_agent(thread_id="run_rt", runtime_info=runtime_info)
+    planner_prompt = mock_planner_create.call_args.kwargs["system_prompt"]
+    assert "16.0 GiB" in planner_prompt
+    assert "Full FreeSurfer (`recon-all`): present." in planner_prompt
+
+    get_executor_agent(thread_id="run_rt", runtime_info=runtime_info)
+    exec_prompt = mock_exec_create.call_args.kwargs["system_prompt"]
+    assert "16.0 GiB" in exec_prompt
+    assert "Full FreeSurfer (`recon-all`): present." in exec_prompt
+
+    critic_fn = get_critic_agent(thread_id="run_rt", runtime_info=runtime_info)
+    critic_fn({"execution_logs": "ok", "generated_plots": []})
+    critic_sys = mock_critic.invoke.call_args[0][0][0].content
+    assert "16.0 GiB" in critic_sys

@@ -89,6 +89,6 @@ Docker, Packaging & Docs
 - [x] (4) Add `httpx` to `requirements-dev.txt` (matching `pyproject.toml`) so `pip install -r requirements-dev.txt && pytest` runs FastAPI `TestClient` tests cleanly, and update `README.md` (line 275) to match PNG plot output.
 
 Deprecations, Unused Wiring & Workspace State
-- [ ] (1) Migrate `src/agents/planner.py` and `src/agents/executor.py` from deprecated `langgraph.prebuilt.create_react_agent` to `langchain.agents.create_agent` (or pin/update `tests/test_agents/test_agents.py` accordingly).
-- [ ] (2) Wire `probe_sandbox_environment` (`src/tools/jupyter_exec.py`) into runtime prompt construction (`build_sandbox_capabilities_prompt(..., runtime_info=...)` in `src/graph/workflow.py`) or remove the dead runtime parameter.
-- [ ] (3) Address local workspace artifacts & UI lint warnings: vacuum/compact existing `logs/checkpoints.sqlite` (`177 MB`, `auto_vacuum = 0`), clean up legacy loose files in `output/` root, and resolve or suppress the 2 `@next/next/no-img-element` warnings in `ui/src/components/plot-gallery.tsx`.
+- [x] (1) Migrate `src/agents/planner.py` and `src/agents/executor.py` from deprecated `langgraph.prebuilt.create_react_agent` to `langchain.agents.create_agent` (or pin/update `tests/test_agents/test_agents.py` accordingly).
+- [x] (2) Wire `probe_sandbox_environment` (`src/tools/jupyter_exec.py`) into runtime prompt construction (`build_sandbox_capabilities_prompt(..., runtime_info=...)` in `src/graph/workflow.py`) or remove the dead runtime parameter.
+- [x] (3) Address local workspace artifacts & UI lint warnings: vacuum/compact existing `logs/checkpoints.sqlite` (`177 MB`, `auto_vacuum = 0`), clean up legacy loose files in `output/` root, and resolve or suppress the 2 `@next/next/no-img-element` warnings in `ui/src/components/plot-gallery.tsx`.

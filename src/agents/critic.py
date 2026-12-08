@@ -56,7 +56,7 @@ def _prepare_critic_image(
     return cleaned
 
 
-def get_critic_agent(thread_id=None):
+def get_critic_agent(thread_id=None, runtime_info=None):
     """
     Initialize and return the Critic agent function.
     
@@ -68,6 +68,12 @@ def get_critic_agent(thread_id=None):
     
     output_path = f"/output/{thread_id}" if thread_id else "/output"
     limits = get_sandbox_limits()
+    live_mem = (runtime_info or {}).get("memory_limit")
+    mem_str = (
+        f"{limits['memory_limit']} configured (live cgroup: {live_mem})"
+        if live_mem
+        else limits["memory_limit"]
+    )
     allowed_libs = get_allowed_library_summary()
     
     system_prompt = f"""You are the Critic (Quality Assurance & Reviewer) for an EEG analysis pipeline.
@@ -76,7 +82,7 @@ Your job is to review the user directive, proposed analysis plan, executed Pytho
 CRITICAL CHECKS:
 1. **Adherence to Plan:** Verify that the executed code actually follows the proposed Analysis Plan and fulfills all steps of the User Goal.
 2. **Memory Safety & Sandbox constraints:**
-   - The code must respect the `{limits['memory_limit']}` sandbox RAM limit and `{limits['timeout']}s` per-cell timeout: call `mne.set_config('MNE_MEMMAP_MIN_SIZE', '10M')` (or rely on env config) and use `preload=False` when loading raw data.
+   - The code must respect the `{mem_str}` sandbox RAM limit and `{limits['timeout']}s` per-cell timeout: call `mne.set_config('MNE_MEMMAP_MIN_SIZE', '10M')` (or rely on env config) and use `preload=False` when loading raw data.
    - In multi-subject loops, the code must manage memory aggressively (using `gc.collect()`, `plt.close('all')`, and saving intermediate files to `{output_path}/`), keep figure DPI moderate (100-150), and avoid dumping large raw arrays to stdout.
 3. **Library & Dependency Auditing:**
    - Ensure the code only uses Python standard library modules or supported pre-installed sandbox packages ({allowed_libs}).

@@ -1,4 +1,4 @@
-from langgraph.prebuilt import create_react_agent
+from langchain.agents import create_agent
 from src.tools.metadata_extractor import metadata_extractor
 from src.tools.bids_inspector import bids_inspector
 from src.tools.rag_search import scientific_rag
@@ -7,7 +7,7 @@ from src.agents.llm_factory import get_llm
 from src.tools.reference_run_reader import read_reference_run_file
 from src.utils.sandbox_env import build_sandbox_capabilities_prompt
 
-def get_planner_agent(thread_id=None):
+def get_planner_agent(thread_id=None, runtime_info=None):
     """
     Initialize and return the ReAct agent for designing the analysis plan.
     
@@ -21,7 +21,7 @@ def get_planner_agent(thread_id=None):
     
     output_path = f"/output/{thread_id}" if thread_id else "/output"
     sandbox_capabilities = build_sandbox_capabilities_prompt(
-        role="planner", thread_id=thread_id
+        role="planner", thread_id=thread_id, runtime_info=runtime_info
     )
     
     system_prompt = f"""You are a Senior Neuroscientist and Lead Planner for an EEG data processing pipeline.
@@ -62,5 +62,5 @@ Your goal is to translate user descriptions into a concrete, technical MNE-Pytho
 If you have sufficient information to construct the plan, output a structured Markdown "Analysis Plan" detailing the exact steps to be executed. Include any assumptions or RAG-inferred parameters, and make sure to indicate when the plan is ready for review.
 Otherwise, if the scientific goal or exact processing steps are unclear, output a list of clarifying questions for the user."""
 
-    return create_react_agent(llm, tools, prompt=system_prompt)
+    return create_agent(llm, tools, system_prompt=system_prompt)
 

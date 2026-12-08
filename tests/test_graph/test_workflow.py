@@ -408,3 +408,37 @@ def test_planner_node_with_feedback(mock_get_planner):
     assert "USER FEEDBACK / REQUESTED REVISIONS:" in called_prompt
     assert "Please use a highpass filter of 1Hz" in called_prompt
 
+
+@patch("src.graph.workflow.get_critic_agent")
+@patch("src.graph.workflow.get_executor_agent")
+@patch("src.graph.workflow.get_planner_agent")
+@patch("src.graph.workflow._get_sandbox_runtime_info")
+def test_nodes_forward_probed_sandbox_runtime_info(
+    mock_probe, mock_get_planner, mock_get_executor, mock_get_critic
+):
+    runtime_info = {"memory_limit": "12.0 GiB", "freesurfer_available": False}
+    mock_probe.return_value = runtime_info
+
+    plan_msg = MagicMock()
+    plan_msg.content = "Valid EEG analysis plan with detailed preprocessing and epoching steps cleanly exceeding one hundred characters."
+    plan_msg.response_metadata = {}
+    planner_agent = MagicMock()
+    planner_agent.invoke.return_value = {"messages": [plan_msg]}
+    mock_get_planner.return_value = planner_agent
+
+    exec_agent = MagicMock()
+    exec_agent.invoke.return_value = {"messages": []}
+    mock_get_executor.return_value = exec_agent
+
+    critic_agent = MagicMock(return_value="APPROVE: good.")
+    mock_get_critic.return_value = critic_agent
+
+    cfg = {"configurable": {"thread_id": "run_rt_1"}}
+    planner_node({"user_directive": "Run", "data_path": "/mnt/data/a.fif"}, config=cfg)
+    executor_node({"analysis_plan": "Plan"}, config=cfg)
+    critic_node({"execution_logs": [], "generated_plots": []}, config=cfg)
+
+    mock_get_planner.assert_called_once_with(thread_id="run_rt_1", runtime_info=runtime_info)
+    mock_get_executor.assert_called_once_with(thread_id="run_rt_1", runtime_info=runtime_info)
+    mock_get_critic.assert_called_once_with(thread_id="run_rt_1", runtime_info=runtime_info)
+

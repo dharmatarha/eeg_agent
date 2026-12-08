@@ -36,6 +36,7 @@ export function PlotGallery({ base64, index }: PlotGalleryProps) {
           onClick={() => setFullscreen(true)}
           className="w-full cursor-zoom-in"
         >
+          {/* eslint-disable-next-line @next/next/no-img-element */}
           <img
             src={src}
             alt={`EEG Plot ${index + 1}`}
@@ -57,6 +58,7 @@ export function PlotGallery({ base64, index }: PlotGalleryProps) {
           >
             ✕
           </button>
+          {/* eslint-disable-next-line @next/next/no-img-element */}
           <img
             src={src}
             alt={`EEG Plot ${index + 1} (fullscreen)`}

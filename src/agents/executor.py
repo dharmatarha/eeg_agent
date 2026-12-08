@@ -1,4 +1,4 @@
-from langgraph.prebuilt import create_react_agent
+from langchain.agents import create_agent
 from src.tools.jupyter_exec import stateful_jupyter_exec
 from src.tools.rag_search import scientific_rag
 from src.tools.web_search import web_search
@@ -6,7 +6,7 @@ from src.agents.llm_factory import get_llm
 from src.tools.reference_run_reader import read_reference_run_file
 from src.utils.sandbox_env import build_sandbox_capabilities_prompt
 
-def get_executor_agent(thread_id=None):
+def get_executor_agent(thread_id=None, runtime_info=None):
     """
     Initialize and return the ReAct agent for generating and executing Python code.
     
@@ -21,7 +21,7 @@ def get_executor_agent(thread_id=None):
     
     output_path = f"/output/{thread_id}" if thread_id else "/output"
     sandbox_capabilities = build_sandbox_capabilities_prompt(
-        role="executor", thread_id=thread_id
+        role="executor", thread_id=thread_id, runtime_info=runtime_info
     )
     
     system_prompt = f"""You are an Expert Python Developer specializing in MNE-Python.
@@ -57,4 +57,4 @@ REFERENCE RUN REUSE (optional):
 
 Return a summary of what was executed and if any plots were generated."""
 
-    return create_react_agent(llm, tools, prompt=system_prompt)
+    return create_agent(llm, tools, system_prompt=system_prompt)

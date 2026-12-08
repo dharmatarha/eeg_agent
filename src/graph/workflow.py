@@ -137,10 +137,32 @@ def detect_repetition(text: str) -> bool:
             
     return False
 
+def _get_sandbox_runtime_info() -> dict | None:
+    """Best-effort live probe of sandbox environment outside unit tests."""
+    from src import config as app_config
+
+    if app_config.is_testing:
+        return None
+    try:
+        from src.tools.jupyter_exec import probe_sandbox_environment
+
+        info = probe_sandbox_environment()
+        if isinstance(info, dict) and "error" not in info:
+            return info
+    except Exception as e:
+        logger.debug("Skipping live sandbox probe: %s", e)
+    return None
+
+
 def planner_node(state: AgentState, config=None):
     logger.info("Planner Node: Starting plan generation...")
     thread_id = config["configurable"].get("thread_id") if config else None
-    planner = get_planner_agent(thread_id=thread_id)
+    runtime_info = _get_sandbox_runtime_info()
+    planner = (
+        get_planner_agent(thread_id=thread_id, runtime_info=runtime_info)
+        if runtime_info is not None
+        else get_planner_agent(thread_id=thread_id)
+    )
     
     prompt = ""
     ref_run = state.get("reference_run")
@@ -242,7 +264,12 @@ def planner_node(state: AgentState, config=None):
 def executor_node(state: AgentState, config=None):
     logger.info("Executor Node: Starting code generation and execution in Docker Sandbox...")
     thread_id = config["configurable"].get("thread_id") if config else None
-    executor = get_executor_agent(thread_id=thread_id)
+    runtime_info = _get_sandbox_runtime_info()
+    executor = (
+        get_executor_agent(thread_id=thread_id, runtime_info=runtime_info)
+        if runtime_info is not None
+        else get_executor_agent(thread_id=thread_id)
+    )
     
     prompt = ""
     ref_run = state.get("reference_run")
@@ -297,7 +324,12 @@ def executor_node(state: AgentState, config=None):
 def critic_node(state: AgentState, config=None):
     logger.info("Critic Node: Invoking QA / review agent...")
     thread_id = config["configurable"].get("thread_id") if config else None
-    critic = get_critic_agent(thread_id=thread_id)
+    runtime_info = _get_sandbox_runtime_info()
+    critic = (
+        get_critic_agent(thread_id=thread_id, runtime_info=runtime_info)
+        if runtime_info is not None
+        else get_critic_agent(thread_id=thread_id)
+    )
     feedback = normalize_content(critic(state))
     
     is_approved = parse_critic_verdict(feedback)
