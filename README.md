@@ -236,7 +236,7 @@ If you want to run the python backend components or Next.js dev server outside o
    ```
 
 ### C. Advanced Configuration (`config.json`)
-You can fine-tune LLM backends (Gemini vs. vLLM), embeddings, sandbox connections, RAG ingestion, and agent hyperparameters using a `config.json` file at the root. For a detailed reference of all settings and their default values, see the [Configuration Guide](docs/configuration.md).
+You can fine-tune LLM backends (Gemini by default, or OpenRouter / DashScope / MiniMax / vLLM / OpenAI-compatible endpoints, including per-role overrides for Planner, Executor, and Critic), embeddings (keep `models/gemini-embedding-001` for compatibility with `./chroma_data`), sandbox limits, RAG ingestion, and Critic image caps using `config.json` at the root. For a detailed reference of all settings, presets, and environment variables, see the [Configuration Guide](docs/configuration.md).
 
 ---
 

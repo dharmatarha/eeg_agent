@@ -15,7 +15,7 @@ def get_planner_agent(thread_id=None):
     metadata_extractor, bids_inspector, scientific_rag, and dataset_explorer tools
     to inspect dataset characteristics and construct a memory-safe processing blueprint.
     """
-    llm = get_llm(agent_type="text", temperature=0.1)
+    llm = get_llm(agent_type="text", temperature=0.1, role="planner")
     
     tools = [metadata_extractor, bids_inspector, scientific_rag, dataset_explorer, read_reference_run_file]
     

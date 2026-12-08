@@ -107,9 +107,10 @@ The interaction between the agents is strictly governed by a LangGraph state mac
 
 To maintain flexibility between local deployment and cloud scalability, agent initialization is routed through an LLM Factory (`src/agents/llm_factory.py`).
 
-By configuring `config.json` or environment variables (e.g., `LLM_PROVIDER`, `EMBEDDING_PROVIDER`), the agents can seamlessly switch between:
-- **Local / Open-Source Backend:** vLLM instances running OpenAI-compatible models (e.g., `Qwen/Qwen3-8B` in `config.json`, or Mixtral/LLaVA defaults in `src/config.py`), plus optional `local` HuggingFace embeddings.
-- **Cloud Backend:** Google Gemini endpoints (e.g., `gemini-3.5-flash` in `config.json` or `gemini-1.5-pro`), natively supporting both text and multimodal prompts across all agents.
+By configuring `config.json` or environment variables (e.g., `LLM_PROVIDER`, `<ROLE>_LLM_PROVIDER`, `EMBEDDING_PROVIDER`), the agents can seamlessly switch globally or per-role between:
+- **Cloud Multimodal Backends:** Google Gemini (default in `config.json`, `gemini-3.5-flash`), OpenRouter (`qwen/qwen4-max`, `minimax/minimax-m4`), Alibaba Cloud DashScope (`qwen4-max`), and MiniMax (`MiniMax-M4`).
+- **Local / OpenAI-Compatible Backends:** vLLM instances or generic OpenAI-compatible endpoints (`openai_compatible`), plus optional `local` HuggingFace embeddings.
+- **Embeddings & Reasoning Safeguards:** `get_embeddings()` remains strictly decoupled from `llm_provider` so `./chroma_data` stays compatible with `models/gemini-embedding-001`; `src/utils/llm_output.py` strips `<think>`/`<reasoning>` blocks and validates Critic `APPROVE`/`REJECT` leads cleanly; and `src/agents/critic.py` validates/downscales base64 PNG plots and enforces `critic.max_images`.
 
 ---
 

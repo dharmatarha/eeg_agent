@@ -15,6 +15,7 @@ from datetime import datetime
 from typing import Optional
 
 from src import config as src_config
+from src.utils.llm_output import normalize_llm_text
 
 logger = logging.getLogger("eeg_agent.finalize")
 
@@ -92,17 +93,7 @@ def split_report_sections(
 
 def _normalize_summary_text(content) -> str:
     """Normalize LLM response content to a clean single-paragraph string."""
-    if isinstance(content, str):
-        return content.strip()
-    if isinstance(content, list):
-        parts = []
-        for part in content:
-            if isinstance(part, str):
-                parts.append(part)
-            elif isinstance(part, dict) and "text" in part:
-                parts.append(str(part["text"]))
-        return "".join(parts).strip()
-    return str(content or "").strip()
+    return normalize_llm_text(content)
 
 
 def build_fallback_summary(
@@ -157,7 +148,7 @@ def generate_run_summary(
             from langchain_core.messages import HumanMessage
             from src.agents.llm_factory import get_llm
 
-            llm = get_llm(agent_type="text", temperature=0.0)
+            llm = get_llm(agent_type="text", temperature=0.0, role="summarizer")
             prompt = (
                 "Summarize this EEG analysis run in 2 to 4 concise, plain-text sentences "
                 "(no markdown headings or bullet lists). Cover the dataset, methods/steps applied, "

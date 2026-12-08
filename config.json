@@ -1,6 +1,9 @@
 {
   "llm_provider": "gemini",
   "gemini_model": "gemini-3.5-flash",
+  "openrouter_model": "qwen/qwen4-max",
+  "dashscope_model": "qwen4-max",
+  "minimax_model": "MiniMax-M4",
   "vllm_api_base": "http://localhost:8000/v1",
   "vllm_api_key": "EMPTY",
   "vllm_model": "Qwen/Qwen3-8B",
@@ -40,5 +43,11 @@
   },
   "executor": {
     "max_retries": 5
-  }
+  },
+  "critic": {
+    "max_images": 8,
+    "max_image_bytes": 1500000,
+    "max_image_dim": 1600
+  },
+  "agents": {}
 }

@@ -15,6 +15,14 @@ DEFAULT_CONFIG = {
     "vllm_api_key": "EMPTY",
     "vllm_model": "mistralai/Mixtral-8x7B-Instruct-v0.1",
     "vlm_model": "llava-hf/llava-1.5-7b-hf",
+    "openrouter_api_base": "https://openrouter.ai/api/v1",
+    "openrouter_model": "qwen/qwen4-max",
+    "dashscope_api_base": "https://dashscope-intl.aliyuncs.com/compatible-mode/v1",
+    "dashscope_model": "qwen4-max",
+    "minimax_api_base": "https://api.minimax.io/v1",
+    "minimax_model": "MiniMax-M4",
+    "openai_compatible_api_base": "http://localhost:8000/v1",
+    "openai_compatible_model": "",
     "embedding_provider": "vllm",
     "embedding_model": "BAAI/bge-small-en-v1.5",
     "ingestion": {
@@ -51,7 +59,13 @@ DEFAULT_CONFIG = {
     },
     "executor": {
         "max_retries": 5
-    }
+    },
+    "critic": {
+        "max_images": 8,
+        "max_image_bytes": 1500000,
+        "max_image_dim": 1600
+    },
+    "agents": {}
 }
 
 config = copy.deepcopy(DEFAULT_CONFIG)
@@ -79,10 +93,12 @@ if not is_testing and os.path.exists(CONFIG_PATH):
 
 def get_val(key, env_var=None):
     """
-    Get a configuration value, checking environment variables first for overrides.
+    Get a configuration value, checking non-empty environment variables first for overrides.
     """
-    if env_var and os.environ.get(env_var) is not None:
-        return os.environ.get(env_var)
+    if env_var:
+        env_val = os.environ.get(env_var)
+        if env_val is not None and env_val != "":
+            return env_val
         
     if "." in key:
         parts = key.split(".")

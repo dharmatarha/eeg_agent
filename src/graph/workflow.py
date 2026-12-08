@@ -4,6 +4,7 @@ from src.graph.state import AgentState
 from src.agents.planner import get_planner_agent
 from src.agents.executor import get_executor_agent
 from src.agents.critic import get_critic_agent
+from src.utils.llm_output import normalize_llm_text, parse_critic_verdict
 import json
 import logging
 import os
@@ -57,18 +58,8 @@ def extract_tool_trace(messages):
     return rag_history, executed_code_blocks
 
 def normalize_content(content) -> str:
-    """Normalize message content to a clean string, resolving lists of blocks."""
-    if isinstance(content, str):
-        return content
-    elif isinstance(content, list):
-        text_parts = []
-        for part in content:
-            if isinstance(part, str):
-                text_parts.append(part)
-            elif isinstance(part, dict) and "text" in part:
-                text_parts.append(part["text"])
-        return "".join(text_parts)
-    return str(content)
+    """Normalize message content to a clean string, stripping reasoning blocks."""
+    return normalize_llm_text(content)
 
 def detect_repetition(text: str) -> bool:
     lines = [line.strip() for line in text.split("\n") if line.strip()]
@@ -226,7 +217,7 @@ def critic_node(state: AgentState, config=None):
     critic = get_critic_agent(thread_id=thread_id)
     feedback = normalize_content(critic(state))
     
-    is_approved = "APPROVE" in feedback.upper()
+    is_approved = parse_critic_verdict(feedback)
     logger.info("Critic Node: QA completed. Approved=%s.", is_approved)
     return {
         "critic_feedback": feedback,

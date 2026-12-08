@@ -1,6 +1,60 @@
+import base64
+import io
+import logging
+import re
+from typing import Optional
+
 from langchain_core.messages import HumanMessage, SystemMessage
+from src import config
 from src.agents.llm_factory import get_llm
+from src.utils.llm_output import normalize_llm_text
 from src.utils.sandbox_env import get_allowed_library_summary, get_sandbox_limits
+
+logger = logging.getLogger("eeg_agent.critic")
+
+
+def _prepare_critic_image(
+    img_b64: str,
+    max_bytes: int = 1_500_000,
+    max_dim: int = 1600,
+) -> Optional[str]:
+    """
+    Validate and optionally downscale a base64 PNG plot for multimodal VLM review.
+    Returns cleaned base64 string, or None if invalid.
+    """
+    if not isinstance(img_b64, str):
+        return None
+    cleaned = re.sub(r"^data:image/[^;]+;base64,", "", img_b64.strip(), flags=re.IGNORECASE)
+    cleaned = re.sub(r"\s+", "", cleaned)
+    if not cleaned:
+        return None
+
+    try:
+        raw_bytes = base64.b64decode(cleaned, validate=True)
+    except Exception as e:
+        logger.warning("Skipping invalid base64 plot payload in Critic: %s", e)
+        return None
+
+    if len(raw_bytes) > max_bytes:
+        try:
+            from PIL import Image
+
+            with Image.open(io.BytesIO(raw_bytes)) as im:
+                if max(im.size) > max_dim:
+                    im.thumbnail((max_dim, max_dim))
+                buf = io.BytesIO()
+                im.save(buf, format="PNG", optimize=True)
+                cleaned = base64.b64encode(buf.getvalue()).decode("ascii")
+                logger.info(
+                    "Downscaled oversized Critic plot (%d -> %d bytes).",
+                    len(raw_bytes),
+                    len(buf.getvalue()),
+                )
+        except Exception as e:
+            logger.warning("Could not downscale oversized plot (%d bytes): %s", len(raw_bytes), e)
+
+    return cleaned
+
 
 def get_critic_agent(thread_id=None):
     """
@@ -10,7 +64,7 @@ def get_critic_agent(thread_id=None):
     to either APPROVE the pipeline quality or REJECT it with feedback.
     """
     # The Critic needs to be a Multimodal VLM.
-    llm = get_llm(agent_type="multimodal", temperature=0.1)
+    llm = get_llm(agent_type="multimodal", temperature=0.1, role="critic")
     
     output_path = f"/output/{thread_id}" if thread_id else "/output"
     limits = get_sandbox_limits()
@@ -75,21 +129,46 @@ VERDICT RULES:
         prompt_content = "\n\n".join(context_parts)
         prompt_content += "\n\nPlease review the above context alongside the attached plots and provide your assessment."
 
+        max_images = int(config.get_val("critic.max_images") or 8)
+        max_bytes = int(config.get_val("critic.max_image_bytes") or 1_500_000)
+        max_dim = int(config.get_val("critic.max_image_dim") or 1600)
+
+        selected_plots = list(plots)
+        if max_images > 0 and len(selected_plots) > max_images:
+            omitted = len(selected_plots) - max_images
+            selected_plots = selected_plots[-max_images:]
+            prompt_content += (
+                f"\n\nNote: {omitted} earlier plot(s) were omitted to respect the "
+                f"multimodal image cap ({max_images}); reviewing the {max_images} most recent plot(s)."
+            )
+
         content = [{"type": "text", "text": prompt_content}]
         
-        # Attach base64 images
-        for img_b64 in plots:
-            content.append({
-                "type": "image_url",
-                "image_url": {"url": f"data:image/png;base64,{img_b64}"}
-            })
+        # Validate and attach base64 images
+        for img_b64 in selected_plots:
+            prepared = _prepare_critic_image(img_b64, max_bytes=max_bytes, max_dim=max_dim)
+            if prepared:
+                content.append({
+                    "type": "image_url",
+                    "image_url": {"url": f"data:image/png;base64,{prepared}"}
+                })
             
         messages = [
             SystemMessage(content=system_prompt),
             HumanMessage(content=content)
         ]
         
-        response = llm.invoke(messages)
-        return response.content
+        try:
+            response = llm.invoke(messages)
+        except Exception as e:
+            err_lower = str(e).lower()
+            if any(tok in err_lower for tok in ("image", "vision", "multimodal", "unsupported")):
+                raise RuntimeError(
+                    f"Critic multimodal invocation failed ({e}). Ensure the configured "
+                    "critic model (`agents.critic` or `CRITIC_LLM_PROVIDER` / `CRITIC_LLM_MODEL`) "
+                    "supports vision/image_url inputs."
+                ) from e
+            raise
+        return normalize_llm_text(response.content)
 
     return invoke_critic

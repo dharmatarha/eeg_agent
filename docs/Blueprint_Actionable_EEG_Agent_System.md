@@ -112,6 +112,10 @@ Create a `.env` file at the root of the project:
 ```env
 GOOGLE_API_KEY=your_google_api_key_here
 EEG_DATA_DIR=./data
+# Optional: alternative LLM provider keys (Gemini embeddings still use GOOGLE_API_KEY)
+# OPENROUTER_API_KEY=your_openrouter_key
+# DASHSCOPE_API_KEY=your_dashscope_key
+# MINIMAX_API_KEY=your_minimax_key
 # Optional: gate DELETE /api/runs/{run_id} behind X-Admin-Key
 # ADMIN_API_KEY=your_admin_secret
 ```

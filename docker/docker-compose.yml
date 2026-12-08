@@ -43,6 +43,11 @@ services:
       - ../config.json:/workspace/config.json
     environment:
       - GOOGLE_API_KEY=${GOOGLE_API_KEY}
+      - LLM_PROVIDER=${LLM_PROVIDER:-}
+      - OPENROUTER_API_KEY=${OPENROUTER_API_KEY:-}
+      - DASHSCOPE_API_KEY=${DASHSCOPE_API_KEY:-}
+      - MINIMAX_API_KEY=${MINIMAX_API_KEY:-}
+      - OPENAI_COMPAT_API_KEY=${OPENAI_COMPAT_API_KEY:-}
       - EEG_DATA_DIR=/workspace/data
       - GATEWAY_URL=http://sandbox:8888
       - WS_GATEWAY_URL=ws://sandbox:8888

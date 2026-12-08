@@ -14,7 +14,7 @@ def get_executor_agent(thread_id=None):
     binds stateful_jupyter_exec, scientific_rag, web_search, and read_reference_run_file tools,
     and runs instructions inside the stateful Docker Jupyter Sandbox.
     """
-    llm = get_llm(agent_type="text", temperature=0.2)
+    llm = get_llm(agent_type="text", temperature=0.2, role="executor")
     
     # We include scientific_rag and web_search for API docs, and read_reference_run_file for reference runs
     tools = [stateful_jupyter_exec, scientific_rag, web_search, read_reference_run_file]

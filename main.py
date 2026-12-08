@@ -8,6 +8,7 @@ from dotenv import load_dotenv
 from src.graph.workflow import build_workflow
 from src.tools.metadata_extractor import metadata_extractor
 from src.utils.logging_config import setup_logging
+from src.utils.llm_output import parse_critic_verdict
 from src.web.db import init_db, insert_run, resolve_run_id
 
 logger = logging.getLogger("eeg_agent.main")
@@ -188,7 +189,7 @@ def main():
                 print("         CRITIC REVIEW")
                 print("="*40)
                 feedback = v.get("critic_feedback", "")
-                is_approved = "APPROVE" in feedback.upper()
+                is_approved = parse_critic_verdict(feedback)
                 verdict = "✅ APPROVED" if is_approved else "❌ REJECTED"
                 print(f"Verdict: {verdict}")
                 print(f"\nFeedback:\n{feedback}")
