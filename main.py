@@ -13,6 +13,48 @@ from src.web.db import init_db, insert_run, resolve_run_id
 
 logger = logging.getLogger("eeg_agent.main")
 
+def run_cli_hitl_loop(app, initial_state: dict, config: dict, input_fn=input) -> bool:
+    """
+    Execute the planning + HITL revision loop in CLI mode.
+
+    Returns True when the user approves the plan (updating graph state with
+    is_approved=True), or False if the user aborts/rejects execution.
+    """
+    is_first_planning = True
+    while True:
+        stream_input = initial_state if is_first_planning else None
+        for event in app.stream(stream_input, config=config):
+            for k, v in event.items():
+                if k == "planner":
+                    print("\n" + "=" * 40)
+                    print("         PROPOSED ANALYSIS PLAN")
+                    print("=" * 40)
+                    print(v.get("analysis_plan", "No plan generated."))
+                    print("=" * 40 + "\n")
+        is_first_planning = False
+
+        # State is now paused before 'approval_gate'
+        print("[HITL] State execution paused.")
+        print("Review the plan above.")
+        action = input_fn(
+            "Press ENTER to approve and execute, type feedback to revise the plan, or type 'reject' to abort: "
+        ).strip()
+
+        if action.lower() in {"reject", "abort", "q", "quit"}:
+            logger.info("Run rejected by user.")
+            print("Run rejected by user. Aborting execution.")
+            return False
+
+        if action:
+            logger.info("User requested plan revisions. Routing back to Planner...")
+            app.update_state(config, {"is_approved": False, "planner_feedback": action})
+            continue
+
+        logger.info("Plan approved by user. Proceeding to Executor -> Critic...")
+        app.update_state(config, {"is_approved": True, "planner_feedback": ""})
+        return True
+
+
 def main():
     load_dotenv(override=True)
     setup_logging()
@@ -30,15 +72,29 @@ def main():
     print(f"\nNote: The Docker Sandbox only has access to files inside:\n{data_dir}")
     print("Please ensure your EEG data is placed there.")
     rel_path = input("\nEnter the filename or folder path relative to the data directory (e.g., 'sample.fif' or 'bids_dataset'): ").strip()
-    
-    data_path = os.path.join(data_dir, rel_path)
-    
+
+    real_data_dir = os.path.realpath(data_dir)
+    if not rel_path or os.path.isabs(rel_path):
+        logger.error("Data path must be a relative path inside '%s'.", real_data_dir)
+        sys.exit(1)
+
+    data_path = os.path.realpath(os.path.abspath(os.path.join(real_data_dir, rel_path)))
+    try:
+        in_data_dir = os.path.commonpath([real_data_dir, data_path]) == real_data_dir
+    except ValueError:
+        in_data_dir = False
+
+    if not in_data_dir:
+        logger.error("Access denied: path '%s' escapes the allowed data directory.", rel_path)
+        sys.exit(1)
+
     if not os.path.exists(data_path):
         logger.error("Path '%s' does not exist.", data_path)
         sys.exit(1)
-        
+
     # We must pass the container-side path to the Planner so it writes correct code
-    container_data_path = f"/mnt/data/{rel_path}"
+    rel_inside_data = os.path.relpath(data_path, real_data_dir)
+    container_data_path = "/mnt/data" if rel_inside_data == "." else f"/mnt/data/{rel_inside_data}"
         
     directive = input("Enter high-level analysis directive (or path to a text/md file): ").strip()
     expanded_path = os.path.abspath(os.path.expanduser(directive))
@@ -122,8 +178,10 @@ def main():
         "execution_logs": [],
         "generated_plots": [],
         "error_count": 0,
+        "retry_count": 0,
         "critic_feedback": "",
         "is_approved": False,
+        "planner_feedback": "",
         "rag_history": [],
         "executed_code_blocks": []
     }
@@ -140,28 +198,20 @@ def main():
     print(f"To inspect the session history later: python scripts/inspect_run.py -t {thread_id}\n")
     
     logger.info("Invoking Planner Agent...")
-    
-    # Stream until interrupt
-    for event in app.stream(initial_state, config=config):
-        for k, v in event.items():
-            if k == "planner":
-                print("\n" + "="*40)
-                print("         PROPOSED ANALYSIS PLAN")
-                print("="*40)
-                print(v.get("analysis_plan", "No plan generated."))
-                print("="*40 + "\n")
-    
-    # State is now paused before 'executor'
-    print("[HITL] State execution paused.")
-    print("Review the plan above.")
-    action = input("Press ENTER to approve and execute, or type feedback to adjust: ").strip()
-    
-    if action:
-        logger.info("Adding user feedback to plan.")
-        current_state = app.get_state(config)
-        current_plan = current_state.values.get("analysis_plan", "")
-        app.update_state(config, {"analysis_plan": f"USER FEEDBACK: {action}\n\n" + current_plan})
-        
+    approved = run_cli_hitl_loop(app, initial_state, config)
+    if not approved:
+        insert_run(
+            db_path=db_path,
+            run_id=thread_id,
+            timestamp=datetime.now().isoformat(),
+            directive=directive,
+            status="failed",
+            is_approved=False,
+            data_path=container_data_path,
+            name=run_name,
+        )
+        return
+
     logger.info("Resuming execution (Executor -> Critic)...")
     
     final_state = None

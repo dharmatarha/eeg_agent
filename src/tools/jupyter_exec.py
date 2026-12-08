@@ -139,7 +139,11 @@ def stateful_jupyter_exec(code_string: str) -> str:
     outputs = []
     images = []
     error_occurred = False
-    
+    got_execute_reply = False
+    got_idle = False
+    reply_received_at = None
+    drain_timeout = 2.0
+
     logger.debug("Awaiting execution reply and outputs from kernel...")
     start_time = time.time()
     while True:
@@ -151,38 +155,55 @@ def stateful_jupyter_exec(code_string: str) -> str:
                 outputs.append(f"\nExecution timed out (exceeded total limit of {execution_timeout}s).")
                 error_occurred = True
                 break
-                
+
             try:
                 rsp_raw = ws.recv()
                 rsp = json.loads(rsp_raw)
             except websocket.WebSocketTimeoutException:
+                # If we already received execute_reply, only drain briefly for trailing iopub msgs
+                if got_execute_reply and reply_received_at is not None and (time.time() - reply_received_at) >= drain_timeout:
+                    logger.warning("Timed out waiting for iopub idle after execute_reply; returning collected outputs.")
+                    break
                 # Socket timed out but total execution limit not reached yet.
                 # Continue loop to check elapsed time and wait again.
                 continue
-                
+
             msg_type = rsp["header"]["msg_type"]
             parent_id = rsp["parent_header"].get("msg_id")
-            
-            if parent_id != msg_id:
-                continue
-                
-            if msg_type == "stream":
-                outputs.append(rsp["content"]["text"])
-            elif msg_type in ("display_data", "execute_result"):
-                data = rsp["content"]["data"]
-                if "text/plain" in data:
-                    outputs.append(data["text/plain"])
-                if "image/png" in data:
-                    images.append(data["image/png"])
-                    logger.info("Received base64-encoded plot from sandbox.")
-            elif msg_type == "error":
-                traceback = "\n".join(rsp["content"]["traceback"])
-                outputs.append(traceback)
-                error_occurred = True
-                logger.warning("Code execution error received from Jupyter sandbox.")
-            elif msg_type == "execute_reply":
-                if rsp["content"]["status"] == "error":
+
+            if parent_id == msg_id:
+                if msg_type == "stream":
+                    outputs.append(rsp["content"]["text"])
+                elif msg_type in ("display_data", "execute_result"):
+                    data = rsp["content"]["data"]
+                    if "text/plain" in data:
+                        outputs.append(data["text/plain"])
+                    if "image/png" in data:
+                        images.append(data["image/png"])
+                        logger.info("Received base64-encoded plot from sandbox.")
+                elif msg_type == "error":
+                    traceback = "\n".join(rsp["content"]["traceback"])
+                    outputs.append(traceback)
                     error_occurred = True
+                    logger.warning("Code execution error received from Jupyter sandbox.")
+                elif msg_type == "status":
+                    if rsp.get("content", {}).get("execution_state") == "idle":
+                        got_idle = True
+                elif msg_type == "execute_reply":
+                    if rsp["content"]["status"] == "error":
+                        error_occurred = True
+                    got_execute_reply = True
+                    if reply_received_at is None:
+                        reply_received_at = time.time()
+                        if not got_idle:
+                            remaining = max(0.1, execution_timeout - (time.time() - start_time))
+                            ws.settimeout(min(drain_timeout, remaining))
+
+            if got_execute_reply and got_idle:
+                break
+
+            if got_execute_reply and reply_received_at is not None and (time.time() - reply_received_at) >= drain_timeout:
+                logger.warning("Timed out waiting for iopub idle after execute_reply; returning collected outputs.")
                 break
         except Exception as e:
             logger.error("Jupyter sandbox communication error: %s", e)

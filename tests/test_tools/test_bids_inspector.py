@@ -41,8 +41,9 @@ def test_bids_inspector_success(mock_read_raw, mock_open_file, mock_walk, mock_i
     }
     mock_raw.annotations = None
     mock_read_raw.return_value = mock_raw
-    
-    result_json = bids_inspector.invoke({"bids_root": "/data/bids"})
+
+    with patch.dict("os.environ", {"EEG_DATA_DIR": "/data"}):
+        result_json = bids_inspector.invoke({"bids_root": "/data/bids"})
     result = json.loads(result_json)
     
     assert result["dataset_name"] == "Test BIDS Dataset"
@@ -72,3 +73,10 @@ def test_bids_inspector_path_resolution():
         result = json.loads(result_json)
         assert "error" not in result
         assert result["bids_root"] == "/mnt/data/my_bids_dataset"
+
+
+def test_bids_inspector_blocks_path_escape(tmp_path, monkeypatch):
+    monkeypatch.setenv("EEG_DATA_DIR", str(tmp_path))
+    result = json.loads(bids_inspector.invoke({"bids_root": "/mnt/data/../etc"}))
+    assert "error" in result
+    assert "Access denied" in result["error"]

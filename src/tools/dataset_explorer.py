@@ -32,7 +32,11 @@ def dataset_explorer(action: str, path: str, pattern: str = None, max_bytes: int
     """
     logger.info("Dataset explorer running action: %s on path: %s", action, path)
     from src.utils.path_resolver import resolve_host_path
-    resolved_path = resolve_host_path(path)
+    try:
+        resolved_path = resolve_host_path(path)
+    except ValueError as e:
+        logger.warning("Blocked disallowed path in dataset_explorer: %s", e)
+        return json.dumps({"error": str(e)})
     
     if not os.path.exists(resolved_path):
         logger.error("Path does not exist: %s", resolved_path)

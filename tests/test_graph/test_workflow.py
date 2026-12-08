@@ -141,11 +141,12 @@ def test_critic_node_approve(mock_get_critic):
     mock_agent.return_value = "I APPROVE this."
     mock_get_critic.return_value = mock_agent
     
-    state = {"execution_logs": [], "generated_plots": []}
+    state = {"execution_logs": [], "generated_plots": [], "retry_count": 2}
     result = critic_node(state)
     
     assert result["is_approved"] is True
     assert result["critic_feedback"] == "I APPROVE this."
+    assert result["retry_count"] == 2
     mock_get_critic.assert_called_with(thread_id=None)
     
     # Test with config containing thread_id
@@ -163,11 +164,72 @@ def test_critic_node_reject(mock_get_critic):
     result = critic_node(state)
     
     assert result["is_approved"] is False
+    assert result["retry_count"] == 1
 
 def test_critic_router():
     assert critic_router({"is_approved": True}) == END
     assert critic_router({"is_approved": False, "error_count": 5}) == END
+    assert critic_router({"is_approved": False, "error_count": 0, "retry_count": 5}) == END
+    assert critic_router({"is_approved": False, "error_count": 0, "retry_count": 4}) == "executor"
     assert critic_router({"is_approved": False, "error_count": 0}) == "executor"
+
+@patch("src.config.get_val")
+@patch("src.graph.workflow.get_critic_agent")
+@patch("src.graph.workflow.get_executor_agent")
+@patch("src.graph.workflow.get_planner_agent")
+def test_compiled_graph_terminates_on_repeated_non_crashing_rejections(
+    mock_get_planner, mock_get_executor, mock_get_critic, mock_get_val
+):
+    from langgraph.checkpoint.memory import MemorySaver
+    from src.graph.workflow import build_workflow
+
+    mock_get_val.side_effect = lambda key, *args, **kwargs: 2 if key == "executor.max_retries" else 0
+
+    planner_msg = MagicMock()
+    planner_msg.content = "Valid plan that exceeds one hundred characters so that planner validation succeeds cleanly without retries."
+    planner_msg.response_metadata = {}
+    planner_agent = MagicMock()
+    planner_agent.invoke.return_value = {"messages": [planner_msg]}
+    mock_get_planner.return_value = planner_agent
+
+    tool_msg = MagicMock()
+    tool_msg.type = "tool"
+    tool_msg.content = '{"logs": "ok", "images": [], "error": false}'
+    exec_agent = MagicMock()
+    exec_agent.invoke.return_value = {"messages": [tool_msg]}
+    mock_get_executor.return_value = exec_agent
+
+    critic_agent = MagicMock(return_value="I REJECT this due to insufficient SNR.")
+    mock_get_critic.return_value = critic_agent
+
+    app = build_workflow(checkpointer=MemorySaver())
+    config = {"configurable": {"thread_id": "loop_cap_test"}}
+    initial_state = {
+        "user_directive": "Run ERP",
+        "data_path": "/mnt/data/sample.fif",
+        "raw_metadata": "{}",
+        "reference_run": None,
+        "analysis_plan": "",
+        "execution_logs": [],
+        "generated_plots": [],
+        "error_count": 0,
+        "retry_count": 0,
+        "critic_feedback": "",
+        "is_approved": False,
+        "planner_feedback": "",
+        "rag_history": [],
+        "executed_code_blocks": [],
+    }
+    list(app.stream(initial_state, config=config))
+    app.update_state(config, {"is_approved": True, "planner_feedback": ""})
+    list(app.stream(None, config=config))
+
+    final = app.get_state(config).values
+    assert final["error_count"] == 0
+    assert final["retry_count"] == 2
+    assert final["is_approved"] is False
+    assert exec_agent.invoke.call_count == 2
+    assert critic_agent.call_count == 2
 
 def test_detect_repetition():
     from src.graph.workflow import detect_repetition

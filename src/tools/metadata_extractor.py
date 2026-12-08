@@ -23,7 +23,11 @@ def metadata_extractor(file_path: str) -> str:
     """
     logger.info("Starting metadata extraction for file: %s", file_path)
     from src.utils.path_resolver import resolve_host_path
-    resolved_file_path = resolve_host_path(file_path)
+    try:
+        resolved_file_path = resolve_host_path(file_path)
+    except ValueError as e:
+        logger.warning("Blocked disallowed path in metadata_extractor: %s", e)
+        return json.dumps({"error": str(e)})
     
     if not os.path.exists(resolved_file_path):
         logger.error("File not found for metadata extraction: %s", resolved_file_path)

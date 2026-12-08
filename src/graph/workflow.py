@@ -218,17 +218,24 @@ def critic_node(state: AgentState, config=None):
     feedback = normalize_content(critic(state))
     
     is_approved = parse_critic_verdict(feedback)
-    logger.info("Critic Node: QA completed. Approved=%s.", is_approved)
+    current_retries = state.get("retry_count", 0)
+    next_retries = current_retries if is_approved else current_retries + 1
+    logger.info("Critic Node: QA completed. Approved=%s, retry_count=%d.", is_approved, next_retries)
     return {
         "critic_feedback": feedback,
-        "is_approved": is_approved
+        "is_approved": is_approved,
+        "retry_count": next_retries,
     }
 
 def critic_router(state: AgentState):
     is_approved = state.get("is_approved", False)
     error_count = state.get("error_count", 0)
+    retry_count = state.get("retry_count", 0)
     
-    logger.info("Critic Router: checking approvals. approved=%s, error_count=%d", is_approved, error_count)
+    logger.info(
+        "Critic Router: checking approvals. approved=%s, error_count=%d, retry_count=%d",
+        is_approved, error_count, retry_count
+    )
     if is_approved:
         logger.info("Critic Router: Approved. Ending workflow.")
         return END
@@ -236,7 +243,7 @@ def critic_router(state: AgentState):
         # Check recursion limit
         from src import config
         max_retries = int(config.get_val("executor.max_retries"))
-        if error_count >= max_retries:
+        if retry_count >= max_retries or error_count >= max_retries:
             logger.warning("Critic Router: Max retry limit (%d) reached. Ending workflow with unresolved issues.", max_retries)
             return END
         logger.info("Critic Router: Rejected. Routing back to Executor Node.")

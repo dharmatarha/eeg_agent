@@ -4,13 +4,23 @@ import pytest
 from unittest.mock import patch, MagicMock
 from src.tools.dataset_explorer import dataset_explorer
 
-def test_dataset_explorer_path_not_exists():
-    result_json = dataset_explorer.invoke({"action": "list", "path": "/nonexistent/path"})
+def test_dataset_explorer_path_not_exists(tmp_path, monkeypatch):
+    monkeypatch.setenv("EEG_DATA_DIR", str(tmp_path))
+    result_json = dataset_explorer.invoke({"action": "list", "path": "/mnt/data/nonexistent/path"})
     result = json.loads(result_json)
     assert "error" in result
     assert "Path does not exist" in result["error"]
 
-def test_dataset_explorer_list(tmp_path):
+
+def test_dataset_explorer_blocks_arbitrary_paths(tmp_path, monkeypatch):
+    monkeypatch.setenv("EEG_DATA_DIR", str(tmp_path))
+    for bad_path in ("/etc/passwd", "/mnt/data/../.env", "../secret.txt"):
+        res = json.loads(dataset_explorer.invoke({"action": "read", "path": bad_path}))
+        assert "error" in res
+        assert "Access denied" in res["error"]
+
+def test_dataset_explorer_list(tmp_path, monkeypatch):
+    monkeypatch.setenv("EEG_DATA_DIR", str(tmp_path))
     # Create temp files
     d = tmp_path / "dataset"
     d.mkdir()
@@ -34,7 +44,8 @@ def test_dataset_explorer_list(tmp_path):
     assert "sub-01_task-P300_eeg.fif" in res_pattern["files"]
     assert "README.md" not in res_pattern["files"]
 
-def test_dataset_explorer_read(tmp_path):
+def test_dataset_explorer_read(tmp_path, monkeypatch):
+    monkeypatch.setenv("EEG_DATA_DIR", str(tmp_path))
     f = tmp_path / "README.md"
     f.write_text("This is a mock EEG dataset description file.")
 
@@ -52,7 +63,8 @@ def test_dataset_explorer_read(tmp_path):
     assert res_trunc["truncated"] is True
 
 @patch("mne.io.read_raw")
-def test_dataset_explorer_verify_consistency_consistent(mock_read_raw, tmp_path):
+def test_dataset_explorer_verify_consistency_consistent(mock_read_raw, tmp_path, monkeypatch):
+    monkeypatch.setenv("EEG_DATA_DIR", str(tmp_path))
     d = tmp_path / "dataset"
     d.mkdir()
     f1 = d / "sub-01_eeg.fif"
@@ -76,7 +88,8 @@ def test_dataset_explorer_verify_consistency_consistent(mock_read_raw, tmp_path)
     assert "discrepancies" not in res
 
 @patch("mne.io.read_raw")
-def test_dataset_explorer_verify_consistency_inconsistent(mock_read_raw, tmp_path):
+def test_dataset_explorer_verify_consistency_inconsistent(mock_read_raw, tmp_path, monkeypatch):
+    monkeypatch.setenv("EEG_DATA_DIR", str(tmp_path))
     d = tmp_path / "dataset"
     d.mkdir()
     f1 = d / "sub-01_eeg.fif"

@@ -16,6 +16,7 @@ class AgentState(TypedDict):
     # Critic state
     critic_feedback: str
     is_approved: bool
+    retry_count: int
 
     # Planner feedback (HITL plan revisions)
     planner_feedback: str

@@ -16,7 +16,11 @@ def bids_inspector(bids_root: str) -> str:
     """
     logger.info("Starting BIDS inspection for root: %s", bids_root)
     from src.utils.path_resolver import resolve_host_path
-    resolved_bids_root = resolve_host_path(bids_root)
+    try:
+        resolved_bids_root = resolve_host_path(bids_root)
+    except ValueError as e:
+        logger.warning("Blocked disallowed path in bids_inspector: %s", e)
+        return json.dumps({"error": str(e)})
     
     if not os.path.exists(resolved_bids_root) or not os.path.isdir(resolved_bids_root):
         logger.error("BIDS root directory not found: %s", resolved_bids_root)

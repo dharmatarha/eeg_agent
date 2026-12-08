@@ -99,7 +99,8 @@ def test_metadata_extractor_digital_events(mock_find_events, mock_read_raw, mock
     
     assert result["digital_triggers"] == {"10": 2, "20": 1}
 
-def test_metadata_extractor_brainvision_sidecar(tmp_path):
+def test_metadata_extractor_brainvision_sidecar(tmp_path, monkeypatch):
+    monkeypatch.setenv("EEG_DATA_DIR", str(tmp_path))
     vhdr = tmp_path / "subject.vhdr"
     vmrk = tmp_path / "subject.vmrk"
     
@@ -138,4 +139,12 @@ Mk4=Stimulus,S  1,400,1,0
             result = json.loads(result_json)
             
             assert set(result["annotations"]) == {"", "S  1", "S  2"}
+
+
+def test_metadata_extractor_blocks_arbitrary_paths(tmp_path, monkeypatch):
+    monkeypatch.setenv("EEG_DATA_DIR", str(tmp_path))
+    for bad_path in ("/etc/passwd", "/mnt/data/../.env"):
+        res = json.loads(metadata_extractor.invoke({"file_path": bad_path}))
+        assert "error" in res
+        assert "Access denied" in res["error"]
 

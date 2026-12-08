@@ -415,12 +415,42 @@ def _build_file_tree(base_path: str, rel_prefix: str = "") -> list[dict]:
     return entries
 
 
+def _resolve_safe_data_path(rel_path: str) -> str:
+    """Resolve a data path relative to DATA_DIR, blocking traversal and symlink escapes."""
+    if not rel_path or os.path.isabs(rel_path):
+        raise HTTPException(status_code=400, detail="Data path escapes the data directory.")
+    real_data_dir = os.path.realpath(os.path.abspath(DATA_DIR))
+    real_target = os.path.realpath(os.path.abspath(os.path.join(real_data_dir, rel_path)))
+    try:
+        contained = os.path.commonpath([real_data_dir, real_target]) == real_data_dir
+    except ValueError:
+        contained = False
+    if not contained:
+        raise HTTPException(status_code=400, detail="Data path escapes the data directory.")
+    return real_target
+
+
+def _resolve_safe_run_dir(resolved_id: str) -> str:
+    """Resolve a run output directory under OUTPUT_DIR, blocking traversal and escapes."""
+    if not resolved_id or resolved_id in {".", ".."}:
+        raise HTTPException(status_code=400, detail="Invalid run ID.")
+    real_output_dir = os.path.realpath(os.path.abspath(OUTPUT_DIR))
+    real_target = os.path.realpath(os.path.abspath(os.path.join(real_output_dir, resolved_id)))
+    try:
+        contained = os.path.commonpath([real_output_dir, real_target]) == real_output_dir
+    except ValueError:
+        contained = False
+    if not contained or real_target == real_output_dir:
+        raise HTTPException(status_code=400, detail="Invalid run ID.")
+    return real_target
+
+
 def _load_reference_memory(ref_run_id: str) -> Optional[dict]:
     """Load run_memory.json for a previous run (accepts run_id or run name), or None if not found."""
     resolved_id = resolve_run_id(DB_PATH, ref_run_id) or ref_run_id
-    output_root = os.path.abspath(OUTPUT_DIR)
-    ref_dir = os.path.abspath(os.path.join(output_root, resolved_id))
-    if os.path.commonpath([output_root, ref_dir]) != output_root:
+    output_root = os.path.realpath(os.path.abspath(OUTPUT_DIR))
+    ref_dir = os.path.realpath(os.path.abspath(os.path.join(output_root, resolved_id)))
+    if os.path.commonpath([output_root, ref_dir]) != output_root or ref_dir == output_root:
         return None
     ref_memory_path = os.path.join(ref_dir, "run_memory.json")
     if not os.path.exists(ref_memory_path):
@@ -431,7 +461,11 @@ def _load_reference_memory(ref_run_id: str) -> Optional[dict]:
 
 def _update_run_memory_fields(run_id: str, updates: dict) -> None:
     """Update fields inside output/{run_id}/run_memory.json if it exists."""
-    memory_path = os.path.join(OUTPUT_DIR, run_id, "run_memory.json")
+    output_root = os.path.realpath(os.path.abspath(OUTPUT_DIR))
+    run_dir = os.path.realpath(os.path.abspath(os.path.join(output_root, run_id)))
+    if os.path.commonpath([output_root, run_dir]) != output_root or run_dir == output_root:
+        return
+    memory_path = os.path.join(run_dir, "run_memory.json")
     if not os.path.exists(memory_path):
         return
     try:
@@ -910,13 +944,8 @@ async def create_run(req: CreateRunRequest):
             "Wait for it to complete or cancel it.",
         )
 
-    # Validate data path
-    data_path = os.path.join(DATA_DIR, req.data_path)
-    data_path = os.path.abspath(data_path)
-
-    # Security: ensure the resolved path stays inside DATA_DIR
-    if not data_path.startswith(os.path.abspath(DATA_DIR)):
-        raise HTTPException(status_code=400, detail="Data path escapes the data directory.")
+    # Security: resolve and ensure data_path stays strictly inside DATA_DIR
+    data_path = _resolve_safe_data_path(req.data_path)
 
     if not os.path.exists(data_path):
         raise HTTPException(
@@ -925,7 +954,8 @@ async def create_run(req: CreateRunRequest):
         )
 
     # Container-side path mapping (for Docker sandbox)
-    container_data_path = f"/mnt/data/{req.data_path}"
+    rel_inside_data = os.path.relpath(data_path, os.path.realpath(os.path.abspath(DATA_DIR)))
+    container_data_path = "/mnt/data" if rel_inside_data == "." else f"/mnt/data/{rel_inside_data}"
 
     # Fast check BIDS status instantly
     is_bids = _detect_is_bids(data_path)
@@ -963,6 +993,7 @@ async def create_run(req: CreateRunRequest):
         "execution_logs": [],
         "generated_plots": [],
         "error_count": 0,
+        "retry_count": 0,
         "critic_feedback": "",
         "is_approved": False,
         "planner_feedback": "",
@@ -1067,10 +1098,11 @@ async def get_run_state(run_id: str):
                 pass
         return JSONResponse(content=result)
 
+    run_dir = _resolve_safe_run_dir(resolved_id)
     run_record = get_run_by_id(DB_PATH, resolved_id)
 
     # Check completed runs
-    memory_path = os.path.join(OUTPUT_DIR, resolved_id, "run_memory.json")
+    memory_path = os.path.join(run_dir, "run_memory.json")
     if os.path.exists(memory_path):
         import base64
         with open(memory_path, "r", encoding="utf-8") as f:
@@ -1106,7 +1138,7 @@ async def get_run_state(run_id: str):
                         pass
 
             code_blocks = []
-            pipeline_path = os.path.join(OUTPUT_DIR, resolved_id, "analysis_pipeline.py")
+            pipeline_path = os.path.join(run_dir, "analysis_pipeline.py")
             if os.path.exists(pipeline_path):
                 try:
                     with open(pipeline_path, "r", encoding="utf-8") as f_py:
@@ -1182,7 +1214,8 @@ async def get_run_state(run_id: str):
 async def regenerate_run_summary(run_id: str):
     """Generate or regenerate a short summary for a completed run."""
     resolved_id = resolve_run_id(DB_PATH, run_id) or run_id
-    memory_path = os.path.join(OUTPUT_DIR, resolved_id, "run_memory.json")
+    run_dir = _resolve_safe_run_dir(resolved_id)
+    memory_path = os.path.join(run_dir, "run_memory.json")
     if not os.path.exists(memory_path):
         raise HTTPException(status_code=404, detail=f"Run '{run_id}' memory not found.")
 
@@ -1212,7 +1245,8 @@ async def regenerate_run_summary(run_id: str):
 async def get_run_report(run_id: str):
     """Return the final_report.md content split into primary report and audit details."""
     resolved_id = resolve_run_id(DB_PATH, run_id) or run_id
-    report_path = os.path.join(OUTPUT_DIR, resolved_id, "final_report.md")
+    run_dir = _resolve_safe_run_dir(resolved_id)
+    report_path = os.path.join(run_dir, "final_report.md")
     if not os.path.exists(report_path):
         raise HTTPException(status_code=404, detail="Report not found.")
     with open(report_path, "r", encoding="utf-8") as f:
@@ -1236,7 +1270,10 @@ async def get_run_plot(run_id: str, filename: str):
     if "/" in filename or "\\" in filename or ".." in filename:
         raise HTTPException(status_code=400, detail="Invalid filename.")
     resolved_id = resolve_run_id(DB_PATH, run_id) or run_id
-    filepath = os.path.join(OUTPUT_DIR, resolved_id, filename)
+    run_dir = _resolve_safe_run_dir(resolved_id)
+    filepath = os.path.realpath(os.path.abspath(os.path.join(run_dir, filename)))
+    if os.path.commonpath([run_dir, filepath]) != run_dir or filepath == run_dir:
+        raise HTTPException(status_code=400, detail="Invalid filename.")
     if not os.path.exists(filepath):
         raise HTTPException(status_code=404, detail="Plot not found.")
     return FileResponse(filepath, media_type="image/png")
@@ -1274,10 +1311,7 @@ async def delete_run(
         if not x_admin_key or not hmac.compare_digest(x_admin_key, admin_key):
             raise HTTPException(status_code=403, detail="Admin key required to delete runs.")
 
-    output_root = os.path.abspath(OUTPUT_DIR)
-    target_dir = os.path.abspath(os.path.join(output_root, resolved_id))
-    if os.path.commonpath([output_root, target_dir]) != output_root or target_dir == output_root:
-        raise HTTPException(status_code=400, detail="Invalid run ID.")
+    target_dir = _resolve_safe_run_dir(resolved_id)
 
     run_record = get_run_by_id(DB_PATH, resolved_id)
     dir_exists = os.path.isdir(target_dir)

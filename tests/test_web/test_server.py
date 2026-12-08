@@ -65,13 +65,14 @@ def output_dir(tmp_path):
 
 
 @pytest.fixture
-def client(data_dir, output_dir, tmp_path):
+def client(data_dir, output_dir, tmp_path, monkeypatch):
     """Create a test client with patched directories and database."""
     test_db_path = os.path.join(tmp_path, "test_checkpoints.sqlite")
     from src.web.db import init_db, sync_past_runs
     init_db(test_db_path)
     sync_past_runs(test_db_path, str(output_dir))
-    
+    monkeypatch.setenv("EEG_DATA_DIR", str(data_dir))
+
     with patch("src.web.server.DATA_DIR", str(data_dir)), \
          patch("src.web.server.OUTPUT_DIR", str(output_dir)), \
          patch("src.web.server.DB_PATH", test_db_path), \
@@ -225,6 +226,42 @@ class TestCreateRun:
         )
         assert response.status_code == 400
         assert "escapes" in response.json()["detail"]
+
+    def test_rejects_sibling_prefix_bypass_and_absolute_and_symlink(self, client, data_dir):
+        """Returns 400 for sibling-prefix bypass, absolute paths, and symlink escapes."""
+        sibling_dir = data_dir.parent / f"{data_dir.name}_private"
+        sibling_dir.mkdir(exist_ok=True)
+        secret_file = sibling_dir / "secret.fif"
+        secret_file.write_bytes(b"secret")
+
+        # 1. Sibling prefix bypass: ../<data_dir>_private/secret.fif
+        resp_sibling = client.post(
+            "/api/runs",
+            json={
+                "data_path": f"../{sibling_dir.name}/secret.fif",
+                "directive": "Prefix bypass",
+            },
+        )
+        assert resp_sibling.status_code == 400
+        assert "escapes" in resp_sibling.json()["detail"]
+
+        # 2. Absolute path
+        resp_abs = client.post(
+            "/api/runs",
+            json={"data_path": str(secret_file), "directive": "Abs path"},
+        )
+        assert resp_abs.status_code == 400
+        assert "escapes" in resp_abs.json()["detail"]
+
+        # 3. Symlink escape inside data_dir
+        link_path = data_dir / "escape_link.fif"
+        os.symlink(secret_file, link_path)
+        resp_symlink = client.post(
+            "/api/runs",
+            json={"data_path": "escape_link.fif", "directive": "Symlink escape"},
+        )
+        assert resp_symlink.status_code == 400
+        assert "escapes" in resp_symlink.json()["detail"]
 
     def test_rejects_concurrent_run(self, client, data_dir):
         """Returns 409 when a run is already active."""
@@ -510,6 +547,42 @@ class TestRunState:
         """Returns 404 for a run that doesn't exist."""
         response = client.get("/api/runs/nonexistent_run/state")
         assert response.status_code == 404
+
+    def test_rejects_run_id_traversal_across_artifact_endpoints(self, client, output_dir):
+        """Rejects symlink escapes and traversal run IDs across report, plots, summary, and state endpoints."""
+        outside_dir = output_dir.parent / f"{output_dir.name}_outside"
+        outside_dir.mkdir(exist_ok=True)
+        (outside_dir / "final_report.md").write_text("SECRET REPORT")
+        (outside_dir / "run_memory.json").write_text('{"user_directive": "secret"}')
+        (outside_dir / "plot_1.png").write_bytes(b"\x89PNG secret")
+
+        # 1. Symlinked run directory inside output_dir pointing outside OUTPUT_DIR
+        escape_run = output_dir / "escape_run"
+        os.symlink(outside_dir, escape_run)
+        for method, path in (
+            ("get", "/api/runs/escape_run/report"),
+            ("get", "/api/runs/escape_run/plots/plot_1.png"),
+            ("post", "/api/runs/escape_run/summary"),
+            ("get", "/api/runs/escape_run/state"),
+        ):
+            resp = getattr(client, method)(path)
+            assert resp.status_code == 400, f"{method.upper()} {path} returned {resp.status_code}"
+
+        # 2. Symlinked plot inside a valid run directory pointing outside run_dir
+        valid_run = "run_20260701_120000_abc12345"
+        escape_plot = output_dir / valid_run / "secret_plot.png"
+        os.symlink(outside_dir / "plot_1.png", escape_plot)
+        plot_resp = client.get(f"/api/runs/{valid_run}/plots/secret_plot.png")
+        assert plot_resp.status_code == 400
+
+        # 3. Direct helper check for '..' and sibling-prefix bypass
+        from fastapi import HTTPException
+        from src.web.server import _resolve_safe_run_dir
+
+        for bad_id in ("..", f"../{outside_dir.name}", f"/{outside_dir}"):
+            with pytest.raises(HTTPException) as exc_info:
+                _resolve_safe_run_dir(bad_id)
+            assert exc_info.value.status_code == 400
 
 
 class TestBackgroundExecution:

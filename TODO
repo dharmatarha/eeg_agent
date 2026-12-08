@@ -1,29 +1,50 @@
+# EEG-ADK Follow-Up TODO (Deep Review)
+# Note: Immediate correctness & security fixes (CLI HITL approval, Critic retry loop cap,
+# Jupyter iopub idle sync, and DATA_DIR/OUTPUT_DIR path confinement) are tracked separately.
 
-Runs, run ids, run history
-- [x] (1) Users should be able to give a name to a run, and refer to them with the names as well
-- [x] (2) Each past run should receive an auto-generated short summary. When clicking on a past run, the summary should be first thing shown to the user.
-- [x] (3) User (admin?) should be able to delete past runs. (Implemented with confirmation UI and optional `ADMIN_API_KEY` gate.)
-- [x] (4) Search capability for finding reference runs
+Web UI, Bridge & Streaming
+- [ ] (1) Fix plan rejection event mismatch (`src/web/server.py`, `ui/src/providers/eeg-runtime.tsx`): emit a dedicated `rejected` / `failed` event instead of `completed` when a user rejects a plan, so the UI does not mark the run completed or switch to an empty Summary/Report view.
+- [ ] (2) Fix HITL "Approve with Feedback" UX and plan badge states (`ui/src/components/plan-review-card.tsx`, `ui/src/providers/eeg-runtime.tsx`):
+  - Rename the submit action when editing to "Request Plan Revision" and transition phase to `planner` (not `executor`) when feedback is provided.
+  - Only show `❌ Rejected` on `PlanReviewCard` when the plan itself was rejected, not when an approved run later fails during execution or is cancelled.
+- [ ] (3) Fix Phase 2 real-time streaming and retry deduplication (`src/web/server.py`, `ui/src/providers/eeg-runtime.tsx`):
+  - Stream node transitions (including `critic` phase start and `critic_verdict`) live instead of buffering all of `_run_graph_phase_2` until completion; update `active_run["phase"]` on node entry so `AgentProgressCallbackHandler.on_llm_start` reports Critic activity accurately.
+  - Eliminate post-hoc index-0 replay of `code_block` and `plot` events that collides with monotonically indexed callback events and overwrites earlier retry outputs in the UI.
+  - Preserve multiple `critic_verdict` cards across retries instead of overwriting the first verdict in place.
+- [ ] (4) Fix WebSocket lifecycle and protocol edge cases (`src/web/server.py`, `ui/src/lib/ws.ts`, `ui/src/providers/eeg-runtime.tsx`):
+  - Resolve custom run names in `/api/runs/{run_id}/stream` (via `resolve_run_id`) and pass `runState.run_id` from `eeg-runtime.tsx` so navigating to `/run/<custom-name>` of an active run connects cleanly.
+  - Replay `event_log` before registering the socket in `run["websockets"]` (or lock/sequence-number events) to prevent duplicate/out-of-order delivery.
+  - Broadcast the `cancelled` event *before* clearing `active_run = None` in `cancel_run` and WS `cancel` so all observers are notified.
+  - Close WebSocket connections cleanly when the run terminates instead of blocking indefinitely on `receive_text()`.
+  - Set `isConnected = true` in `ws.onopen` (not before connect completes), add transient reconnect handling, and avoid marking a still-running backend job as `phase = "failed"` on a client socket error.
 
-Final report
-- [x] (1) The primary displayed output should be only the "real" final report, with the summary of the results. The full, detailed summary including the retrieved chunks, the initial ask, etc. should be displayed in a separate part, only after the final summary.
+Backend Logic, Resource Leaks & Tools
+- [ ] (1) Inject Phase 0 `raw_metadata` into `planner_node` (`src/graph/workflow.py`) so pre-extracted dataset metadata is actually used by the Planner instead of discarded.
+- [ ] (2) Fix SQLite connection leak in `build_workflow()` (`src/graph/workflow.py`, `src/web/server.py`): reuse a shared checkpointer/connection or close connections cleanly so `GET /api/runs/{run_id}/state` does not leak SQLite handles.
+- [ ] (3) Reconcile `AgentState` reducer semantics across retries (`src/graph/state.py`, `src/web/finalize.py`): align how `execution_logs`, `generated_plots`, and `executed_code_blocks` accumulate vs. overwrite across Executor retries so `analysis_pipeline.py`, saved plots, and `final_report.md` stay consistent.
+- [ ] (4) Fix `bids_inspector.py` defects (`src/tools/bids_inspector.py`):
+  - Map `representative_metadata["file_path"]` back to the container `/mnt/data/...` path instead of leaking the host/backend path.
+  - Replace full-path substring check (`"derivatives" not in root and "tmp" not in root`) with relative path-component checking (matching `dataset_explorer.py`).
+  - Sort `os.walk` results for deterministic representative file selection, add `"truncated": len(subjects) > 10` flag, and explicitly close `raw` after header inspection.
+- [ ] (5) Pass `OUTPUT_DIR` to `finalize_run(..., output_base_dir=OUTPUT_DIR)` in `run_execution_loop` (`src/web/server.py`) instead of `None`.
+- [ ] (6) Control `checkpoints.sqlite` size growth (`src/graph/workflow.py`, `src/web/db.py`): avoid persisting duplicate large base64 PNG payloads in every checkpoint transition (or store plot references on disk) and enable `PRAGMA auto_vacuum = INCREMENTAL` / periodic `VACUUM` after run deletion.
+- [ ] (7) Handle exhausted Planner malformation retries (`src/graph/workflow.py`): raise/surface a clear error or warning when all 3 planning attempts fail validation instead of silently returning a malformed plan.
+- [ ] (8) Optimize & harden RAG and ingestion (`src/agents/llm_factory.py`, `src/tools/rag_search.py`, `scripts/ingest_rag_data.py`, `scripts/scrape_mne_docs.py`):
+  - Lazy-import `torch` inside `get_embeddings()` only when `embedding_provider == "huggingface"`.
+  - Cache embedding/ChromaDB/docstore clients in `scientific_rag` and validate/normalize the `target` parameter (reject or default invalid values instead of returning empty results).
+  - Separate Docling `HybridChunker(max_tokens=...)` token limit from character-based `RecursiveCharacterTextSplitter(chunk_size=...)` budgets in `ingest_rag_data.py`.
+  - Fix `scrape_mne_docs.py`: move `from dotenv import load_dotenv` to module scope, ensure repo root is on `sys.path`, and replace non-deterministic `hash(url)` fallback filenames with `hashlib.md5` / `sha256`.
 
-Sandbox
-- [x] (1) Enable reliable template source-space workflows WITHOUT baking full FreeSurfer into `docker/Dockerfile.sandbox` (10–15 GB + license + hours-long `recon-all` incompatible with interactive turns):
-  - Explicitly install `pooch`, `nibabel`, `h5io`, and `edfio` in `docker/Dockerfile.sandbox` so `mne.datasets.fetch_fsaverage()` and common I/O work out of the box.
-  - Pre-bake `fsaverage` into the image or mount a persistent host `MNE_DATA` volume so template downloads persist across container recreations.
-  - Add headless plotting guidance (2D Matplotlib/Nilearn projections or offscreen PyVista/OSMesa instead of interactive Qt/VTK windows).
-  - (Optional) Provide a Docker Compose override (`docker/docker-compose.freesurfer.yml`) to mount a host FreeSurfer installation + `FS_LICENSE` read-only only if individual-subject T1 MRI `recon-all` is ever needed.
-- [x] (2) Eliminate prompt/image drift for sandbox tool awareness:
-  - Share a single-source-of-truth sandbox capabilities manifest (`src/utils/sandbox_env.py`, plus `probe_sandbox_environment()`) across **Planner**, **Executor**, and **Critic** (fixing missing `mne-bids-pipeline` in `src/agents/executor.py`, vague library auditing in `src/agents/critic.py`, and Planner's lack of sandbox package/mount/headless awareness).
-- [x] (3) Make both **Planner** and **Executor** aware of sandbox and backend resource limits:
-  - Inject container memory cap (`24g` / cgroup limit) and per-cell `SANDBOX_TIMEOUT` (`300s`) dynamically so multi-subject loops are split/checkpointed across cells instead of timing out.
-  - Protect the `8g` backend and `checkpoints.sqlite` from OOM/bloat by keeping figure DPI moderate (`100–150`) and avoiding dumping large arrays to stdout.
+Docker, Dependencies & Deployment
+- [ ] (1) Fix Docker RAG ingestion workflow (`docker/Dockerfile.backend`, `docker/docker-compose.yml`, `README.md`): copy/mount `scripts/` and `rag_docs/` (or document host-side / dedicated ingest container execution) so documented ingestion commands work out of the box.
+- [ ] (2) Declare all missing direct dependencies in `pyproject.toml` and `requirements.txt`: `Pillow`, `requests`, `beautifulsoup4`, and `langchain-classic` (or drop the legacy fallback once pinned to LangChain v1).
+- [ ] (3) Modernize and slim Docker images & deployment config (`docker/Dockerfile.backend`, `docker/Dockerfile.sandbox`, `ui/Dockerfile`, `src/web/server.py`):
+  - Provide a lighter CPU base image for `Dockerfile.sandbox` (keep CUDA devel image optional for GPU profile) and upgrade Python base from `3.10` to `3.12`.
+  - Split heavy ingestion dependencies (`docling`, `torch`, `sentence-transformers`, `unstructured[pdf]`) out of the runtime web backend image into an optional `ingest` extra.
+  - Make CORS `allow_origins` configurable via env var (e.g. `CORS_ORIGINS`) and support runtime API URL configuration (or Next.js proxy rewrites) for LAN/remote deployments.
 
-LLM
-- [x] (1) Add support for **Qwen4 Max** (`qwen4-max` via Alibaba Cloud DashScope or `qwen/qwen4-max` via OpenRouter) and **MiniMax M4** (`minimax/minimax-m4` via OpenRouter) via a generalized OpenAI-compatible / OpenRouter provider in `src/agents/llm_factory.py` (both are natively multimodal with 1M context, supporting Planner, Executor, and VLM Critic).
-- [x] (2) Account for multi-provider risks and compatibility constraints:
-  - **Hard requirement — Gemini embeddings:** Keep `embedding_provider: "gemini"` + `embedding_model: "models/gemini-embedding-001"` (and `GOOGLE_API_KEY`) decoupled from `llm_provider`, as it is required for compatibility with the existing `chroma_data/` knowledge base (switching embeddings requires full RAG re-ingestion).
-  - **Per-role provider/model overrides:** Allow independent `planner`, `executor`, and `critic` model/provider settings so text-only or specialized models can be mixed with a multimodal VLM Critic.
-  - **Reasoning/thinking-mode quirks:** Handle default deep-thinking/reasoning outputs (e.g., `qwen4-max`, `minimax-m4`) cleanly across multi-turn LangGraph ReAct tool calls, `temperature` restrictions, Planner plan-malformation checks, and Critic `APPROVE`/`REJECT` parsing.
-  - **Multimodal payload verification:** Validate base64 PNG `image_url` payloads in `src/agents/critic.py` against OpenRouter/DashScope endpoints and cap plot sizes/DPI appropriately.
+Minor Bugs, Dead Code & Repo Hygiene
+- [ ] (1) Remove unused legacy helpers `_list_past_runs()` and `_wait_for_hitl()` from `src/web/server.py`.
+- [ ] (2) Fix character-vs-byte truncation check in `dataset_explorer` (`src/tools/dataset_explorer.py` `action="read"`) so multi-byte UTF-8 files smaller than `max_bytes` are not falsely flagged `truncated: true`.
+- [ ] (3) Remove duplicate comment in `ui/src/providers/eeg-runtime.tsx` (lines 327-328).
+- [ ] (4) Clean up repository hygiene: review/delete or merge stale `add-tests` branch and triage open GitHub Issue `#1`.

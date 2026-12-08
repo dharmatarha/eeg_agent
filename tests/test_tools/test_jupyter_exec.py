@@ -54,7 +54,7 @@ def test_stateful_jupyter_exec_success(mock_create_connection, mock_get_kernel):
     with patch("uuid.uuid4") as mock_uuid:
         mock_uuid.return_value.hex = "test-msg-id"
         
-        # Simulate stream, display_data, and execute_reply
+        # Simulate stream, display_data, execute_reply, and iopub idle
         mock_ws.recv.side_effect = [
             json.dumps({
                 "header": {"msg_type": "stream"},
@@ -70,7 +70,12 @@ def test_stateful_jupyter_exec_success(mock_create_connection, mock_get_kernel):
                 "header": {"msg_type": "execute_reply"},
                 "parent_header": {"msg_id": "test-msg-id"},
                 "content": {"status": "ok"}
-            })
+            }),
+            json.dumps({
+                "header": {"msg_type": "status"},
+                "parent_header": {"msg_id": "test-msg-id"},
+                "content": {"execution_state": "idle"}
+            }),
         ]
         
         result_json = stateful_jupyter_exec.invoke("print('hello')")
@@ -103,7 +108,12 @@ def test_stateful_jupyter_exec_error(mock_create_connection, mock_get_kernel):
                 "header": {"msg_type": "execute_reply"},
                 "parent_header": {"msg_id": "test-msg-id"},
                 "content": {"status": "error"}
-            })
+            }),
+            json.dumps({
+                "header": {"msg_type": "status"},
+                "parent_header": {"msg_id": "test-msg-id"},
+                "content": {"execution_state": "idle"}
+            }),
         ]
         
         result_json = stateful_jupyter_exec.invoke("1/0")
@@ -216,4 +226,113 @@ def test_probe_sandbox_environment_caches_per_kernel(mock_exec):
 
     jupyter_exec_mod._reset_cached_kernel()
     assert "probe-kernel-1" not in jupyter_exec_mod._sandbox_env_cache
+
+
+@patch("src.tools.jupyter_exec.get_or_create_kernel")
+@patch("websocket.create_connection")
+def test_stateful_jupyter_exec_captures_trailing_outputs_after_execute_reply(
+    mock_create_connection, mock_get_kernel
+):
+    mock_get_kernel.return_value = "fake-kernel-id"
+    mock_ws = MagicMock()
+    mock_create_connection.return_value = mock_ws
+
+    with patch("uuid.uuid4") as mock_uuid:
+        mock_uuid.return_value.hex = "test-msg-id"
+        # execute_reply arrives BEFORE late iopub stream + display_data + idle
+        mock_ws.recv.side_effect = [
+            json.dumps({
+                "header": {"msg_type": "execute_reply"},
+                "parent_header": {"msg_id": "test-msg-id"},
+                "content": {"status": "ok"},
+            }),
+            json.dumps({
+                "header": {"msg_type": "stream"},
+                "parent_header": {"msg_id": "test-msg-id"},
+                "content": {"text": "late log\n"},
+            }),
+            json.dumps({
+                "header": {"msg_type": "display_data"},
+                "parent_header": {"msg_id": "test-msg-id"},
+                "content": {"data": {"image/png": "late_png_b64"}},
+            }),
+            json.dumps({
+                "header": {"msg_type": "status"},
+                "parent_header": {"msg_id": "test-msg-id"},
+                "content": {"execution_state": "idle"},
+            }),
+        ]
+
+        result = json.loads(stateful_jupyter_exec.invoke("plot()"))
+        assert result["error"] is False
+        assert result["logs"] == "late log\n"
+        assert result["images"] == ["late_png_b64"]
+
+
+@patch("src.tools.jupyter_exec.get_or_create_kernel")
+@patch("websocket.create_connection")
+def test_stateful_jupyter_exec_waits_for_execute_reply_after_idle(
+    mock_create_connection, mock_get_kernel
+):
+    mock_get_kernel.return_value = "fake-kernel-id"
+    mock_ws = MagicMock()
+    mock_create_connection.return_value = mock_ws
+
+    with patch("uuid.uuid4") as mock_uuid:
+        mock_uuid.return_value.hex = "test-msg-id"
+        mock_ws.recv.side_effect = [
+            json.dumps({
+                "header": {"msg_type": "stream"},
+                "parent_header": {"msg_id": "test-msg-id"},
+                "content": {"text": "step 1\n"},
+            }),
+            json.dumps({
+                "header": {"msg_type": "status"},
+                "parent_header": {"msg_id": "test-msg-id"},
+                "content": {"execution_state": "idle"},
+            }),
+            json.dumps({
+                "header": {"msg_type": "execute_reply"},
+                "parent_header": {"msg_id": "test-msg-id"},
+                "content": {"status": "error"},
+            }),
+        ]
+
+        result = json.loads(stateful_jupyter_exec.invoke("fail()"))
+        assert result["logs"] == "step 1\n"
+        assert result["error"] is True
+
+
+@patch("src.tools.jupyter_exec.get_or_create_kernel")
+@patch("websocket.create_connection")
+def test_stateful_jupyter_exec_drains_cleanly_if_idle_missing(
+    mock_create_connection, mock_get_kernel
+):
+    mock_get_kernel.return_value = "fake-kernel-id"
+    mock_ws = MagicMock()
+    mock_create_connection.return_value = mock_ws
+
+    times = iter([0.0, 0.1, 0.2, 0.25, 3.0])
+    with patch("uuid.uuid4") as mock_uuid, patch(
+        "src.tools.jupyter_exec.time.time", side_effect=lambda: next(times, 3.0)
+    ):
+        mock_uuid.return_value.hex = "test-msg-id"
+        mock_ws.recv.side_effect = [
+            json.dumps({
+                "header": {"msg_type": "stream"},
+                "parent_header": {"msg_id": "test-msg-id"},
+                "content": {"text": "output\n"},
+            }),
+            json.dumps({
+                "header": {"msg_type": "execute_reply"},
+                "parent_header": {"msg_id": "test-msg-id"},
+                "content": {"status": "ok"},
+            }),
+            websocket.WebSocketTimeoutException("timeout"),
+        ]
+
+        result = json.loads(stateful_jupyter_exec.invoke("print('output')"))
+        assert result["logs"] == "output\n"
+        assert result["error"] is False
+
 
