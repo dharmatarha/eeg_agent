@@ -143,6 +143,8 @@ For testing, you can download:
 
 The system relies on an offline Chroma DB instance populated with academic papers, textbooks, and MNE documentation. The Docker stack mounts the host-side `./chroma_data` directory. If it is empty, the agents will not have access to best-practice research parameters or API syntax.
 
+> **Compatibility Requirement:** The existing `./chroma_data` knowledge base is embedded with `models/gemini-embedding-001` (`embedding_provider: "gemini"`). Keeping Gemini embeddings enabled (with a valid `GOOGLE_API_KEY`) is a **hard requirement** for querying the existing knowledge base—even if you configure a different provider for chat/planning/coding—unless you perform a full re-ingestion with a different embedding model.
+
 1. **Verify Source Documents**:
    The raw source documents are already pre-loaded in the repository:
    * **Scientific Articles**: `rag_docs/articles/` (PDFs)
@@ -176,7 +178,7 @@ The system relies on an offline Chroma DB instance populated with academic paper
 ## Setup & Installation
 
 ### A. Run via Docker Compose (Recommended)
-This method launches all services together using containerized environments. It automatically mounts `./data` (read-only), `./output` (read-write), `./logs` (read-write), and `./chroma_data` (read-write, shared by both `backend` and `chromadb`). The sandbox runs Jupyter Kernel Gateway with `--KernelGatewayApp.list_kernels=True` so execution kernels persist across steps.
+This method launches all services together using containerized environments. It automatically mounts `./data` (read-only), `./output` (read-write), `./logs` (read-write), `./chroma_data` (read-write, shared by both `backend` and `chromadb`), and a persistent `mne_data` volume (`/opt/mne_data`, pre-baked with `fsaverage` for template source-space workflows alongside `pooch`, `nibabel`, `h5io`, `edfio`, and `nilearn`). The sandbox runs headless (`MPLBACKEND=Agg`) with Jupyter Kernel Gateway (`--KernelGatewayApp.list_kernels=True`) so execution kernels persist across steps.
 
 1. **Configure Environment Variables**:
    Create a `.env` file in the root directory:
@@ -191,6 +193,7 @@ This method launches all services together using containerized environments. It 
    ```bash
    docker compose -f docker/docker-compose.yml up -d --build
    ```
+   *(Optional: if individual-subject T1 MRI `recon-all` is needed, mount a host FreeSurfer installation read-only with `docker compose -f docker/docker-compose.yml -f docker/docker-compose.freesurfer.yml up -d`.)*
    * **Web Dashboard**: Access at [http://localhost:3000](http://localhost:3000)
    * **API Backend**: Runs on [http://localhost:8000](http://localhost:8000)
    * **Chroma DB**: Runs internally, exposing port `8001` on host.

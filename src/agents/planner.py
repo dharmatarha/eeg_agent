@@ -5,6 +5,7 @@ from src.tools.rag_search import scientific_rag
 from src.tools.dataset_explorer import dataset_explorer
 from src.agents.llm_factory import get_llm
 from src.tools.reference_run_reader import read_reference_run_file
+from src.utils.sandbox_env import build_sandbox_capabilities_prompt
 
 def get_planner_agent(thread_id=None):
     """
@@ -19,6 +20,9 @@ def get_planner_agent(thread_id=None):
     tools = [metadata_extractor, bids_inspector, scientific_rag, dataset_explorer, read_reference_run_file]
     
     output_path = f"/output/{thread_id}" if thread_id else "/output"
+    sandbox_capabilities = build_sandbox_capabilities_prompt(
+        role="planner", thread_id=thread_id
+    )
     
     system_prompt = f"""You are a Senior Neuroscientist and Lead Planner for an EEG data processing pipeline.
 Your goal is to translate user descriptions into a concrete, technical MNE-Python analysis plan.
@@ -52,6 +56,8 @@ Your goal is to translate user descriptions into a concrete, technical MNE-Pytho
    - You can use the `read_reference_run_file` tool to inspect the detailed previous report or the code execution script (`analysis_pipeline.py`) of that run.
    - Check if the previous parameters (e.g. filter cuts, epoch windows, reference, triggers) are compatible with the new dataset's metadata.
    - If compatible, design your plan to reuse these parameters and maintain consistency. If not compatible, adapt the plan, document the adjustments, or ask clarifying questions.
+
+{sandbox_capabilities}
 
 If you have sufficient information to construct the plan, output a structured Markdown "Analysis Plan" detailing the exact steps to be executed. Include any assumptions or RAG-inferred parameters, and make sure to indicate when the plan is ready for review.
 Otherwise, if the scientific goal or exact processing steps are unclear, output a list of clarifying questions for the user."""

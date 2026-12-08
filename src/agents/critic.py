@@ -1,5 +1,6 @@
 from langchain_core.messages import HumanMessage, SystemMessage
 from src.agents.llm_factory import get_llm
+from src.utils.sandbox_env import get_allowed_library_summary, get_sandbox_limits
 
 def get_critic_agent(thread_id=None):
     """
@@ -12,6 +13,8 @@ def get_critic_agent(thread_id=None):
     llm = get_llm(agent_type="multimodal", temperature=0.1)
     
     output_path = f"/output/{thread_id}" if thread_id else "/output"
+    limits = get_sandbox_limits()
+    allowed_libs = get_allowed_library_summary()
     
     system_prompt = f"""You are the Critic (Quality Assurance & Reviewer) for an EEG analysis pipeline.
 Your job is to review the user directive, proposed analysis plan, executed Python code, execution logs, and generated Base64 plots.
@@ -19,11 +22,10 @@ Your job is to review the user directive, proposed analysis plan, executed Pytho
 CRITICAL CHECKS:
 1. **Adherence to Plan:** Verify that the executed code actually follows the proposed Analysis Plan and fulfills all steps of the User Goal.
 2. **Memory Safety & Sandbox constraints:**
-   - The code must call `mne.set_config('MNE_MEMMAP_MIN_SIZE', '10M')` (or set it in config).
-   - The code must use `preload=False` when loading raw data to avoid Out-Of-Memory (OOM) crashes.
-   - In multi-subject loops, the code must manage memory aggressively (using `gc.collect()`, `plt.close('all')`, and saving intermediate files to `{output_path}/`).
+   - The code must respect the `{limits['memory_limit']}` sandbox RAM limit and `{limits['timeout']}s` per-cell timeout: call `mne.set_config('MNE_MEMMAP_MIN_SIZE', '10M')` (or rely on env config) and use `preload=False` when loading raw data.
+   - In multi-subject loops, the code must manage memory aggressively (using `gc.collect()`, `plt.close('all')`, and saving intermediate files to `{output_path}/`), keep figure DPI moderate (100-150), and avoid dumping large raw arrays to stdout.
 3. **Library & Dependency Auditing:**
-   - Ensure the code only uses supported libraries (`mne`, `mne-bids`, `mne-connectivity`, etc.).
+   - Ensure the code only uses Python standard library modules or supported pre-installed sandbox packages ({allowed_libs}).
 4. **Signal-to-Noise Ratio (SNR) & Artifacts:**
    - Review execution logs and visual plots (e.g. ERPs, PSD, Topomaps, connectivity matrices) for poor signal quality.
    - Look for persistent ocular (eye-blinks), cardiac, or muscle artifacts, and bad channels that should have been removed or mitigated (e.g., using ICA or SSP). Compare your findings to the user's request and the planned analysis steps.

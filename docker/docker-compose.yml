@@ -8,8 +8,11 @@ services:
     volumes:
       - ${EEG_DATA_DIR:-../data}:/mnt/data:ro
       - ../output:/output
+      - mne_data:/opt/mne_data
     environment:
       - JUPYTER_TOKEN=eeg_adk_sandbox_token
+      - MNE_DATA=/opt/mne_data
+      - MPLBACKEND=Agg
     deploy:
       resources:
         limits:
@@ -44,6 +47,9 @@ services:
       - GATEWAY_URL=http://sandbox:8888
       - WS_GATEWAY_URL=ws://sandbox:8888
       - JUPYTER_TOKEN=eeg_adk_sandbox_token
+      - SANDBOX_MEMORY_LIMIT=${SANDBOX_MEMORY_LIMIT:-24g}
+      - SANDBOX_TIMEOUT=${SANDBOX_TIMEOUT:-300}
+      - BACKEND_MEMORY_LIMIT=${BACKEND_MEMORY_LIMIT:-8g}
     deploy:
       resources:
         limits:
@@ -62,3 +68,6 @@ services:
       - "3000:3000"
     depends_on:
       - backend
+
+volumes:
+  mne_data:

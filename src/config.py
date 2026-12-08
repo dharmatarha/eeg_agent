@@ -41,7 +41,10 @@ DEFAULT_CONFIG = {
     "sandbox": {
         "gateway_url": "http://localhost:8888",
         "ws_gateway_url": "ws://localhost:8888",
-        "jupyter_token": "eeg_adk_sandbox_token"
+        "jupyter_token": "eeg_adk_sandbox_token",
+        "timeout": 300,
+        "memory_limit": "24g",
+        "backend_memory_limit": "8g"
     },
     "planner": {
         "temperature": 0.0

@@ -10,8 +10,9 @@ RUN apt-get update && apt-get install -y \
 RUN pip3 install --upgrade pip
 RUN pip3 install \
     mne mne-bids mne-connectivity mne-bids-pipeline \
-    scikit-learn pandas matplotlib jupyter_client \
-    jupyter_kernel_gateway ipykernel
+    nibabel pooch h5io edfio nilearn \
+    scipy scikit-learn pandas matplotlib \
+    jupyter_client jupyter_kernel_gateway ipykernel
 
 # Register the Python 3 kernel spec
 RUN python3 -m ipykernel install --sys-prefix
@@ -22,8 +23,13 @@ EXPOSE 8888
 # Work directory for execution
 WORKDIR /workspace
 
-# Set memory limit configuration for MNE
+# Set memory limit, template data directory, and headless plotting backend for MNE
 ENV MNE_MEMMAP_MIN_SIZE=10M
+ENV MNE_DATA=/opt/mne_data
+ENV MPLBACKEND=Agg
+
+# Pre-bake fsaverage template for offline EEG source-space workflows
+RUN mkdir -p /opt/mne_data && python3 -c "import mne; mne.datasets.fetch_fsaverage(verbose=False)"
 
 # Run Jupyter Kernel Gateway on start
 CMD ["jupyter", "kernelgateway", "--KernelGatewayApp.ip=0.0.0.0", "--KernelGatewayApp.port=8888", "--KernelGatewayApp.list_kernels=True"]

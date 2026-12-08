@@ -3,15 +3,15 @@ import pytest
 from unittest.mock import patch, MagicMock
 import websocket
 import src.tools.jupyter_exec as jupyter_exec_mod
-from src.tools.jupyter_exec import get_or_create_kernel, stateful_jupyter_exec
+from src.tools.jupyter_exec import get_or_create_kernel, stateful_jupyter_exec, probe_sandbox_environment
 import urllib.error
 
 
 @pytest.fixture(autouse=True)
 def reset_cached_kernel():
-    jupyter_exec_mod.kernel_id = None
+    jupyter_exec_mod._reset_cached_kernel()
     yield
-    jupyter_exec_mod.kernel_id = None
+    jupyter_exec_mod._reset_cached_kernel()
 
 @patch("urllib.request.urlopen")
 def test_get_or_create_kernel_existing(mock_urlopen):
@@ -188,4 +188,32 @@ def test_stateful_jupyter_exec_resets_kernel_on_ws_failure(mock_create_connectio
     assert result["error"] is True
     assert "WebSocket connection failed" in result["logs"]
     assert jupyter_exec_mod.kernel_id is None
+
+
+@patch("src.tools.jupyter_exec.stateful_jupyter_exec")
+def test_probe_sandbox_environment_caches_per_kernel(mock_exec):
+    jupyter_exec_mod.kernel_id = "probe-kernel-1"
+    probe_payload = {
+        "packages": {"mne": "1.8.0", "pooch": "1.8.2"},
+        "mne_data": "/opt/mne_data",
+        "fsaverage_cached": True,
+        "freesurfer_available": False,
+        "cpu_count": 16,
+        "memory_limit": "24.0 GiB",
+        "mpl_backend": "Agg",
+    }
+    mock_exec.invoke.return_value = json.dumps({
+        "logs": json.dumps(probe_payload) + "\n",
+        "error": False,
+        "images": [],
+    })
+
+    info1 = probe_sandbox_environment()
+    info2 = probe_sandbox_environment()
+    assert info1 == probe_payload
+    assert info2 == probe_payload
+    mock_exec.invoke.assert_called_once()
+
+    jupyter_exec_mod._reset_cached_kernel()
+    assert "probe-kernel-1" not in jupyter_exec_mod._sandbox_env_cache
 

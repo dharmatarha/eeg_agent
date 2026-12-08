@@ -4,6 +4,7 @@ from src.tools.rag_search import scientific_rag
 from src.tools.web_search import web_search
 from src.agents.llm_factory import get_llm
 from src.tools.reference_run_reader import read_reference_run_file
+from src.utils.sandbox_env import build_sandbox_capabilities_prompt
 
 def get_executor_agent(thread_id=None):
     """
@@ -19,6 +20,9 @@ def get_executor_agent(thread_id=None):
     tools = [stateful_jupyter_exec, scientific_rag, web_search, read_reference_run_file]
     
     output_path = f"/output/{thread_id}" if thread_id else "/output"
+    sandbox_capabilities = build_sandbox_capabilities_prompt(
+        role="executor", thread_id=thread_id
+    )
     
     system_prompt = f"""You are an Expert Python Developer specializing in MNE-Python.
 Your goal is to write memory-safe code to execute the Analysis Plan provided by the Planner.
@@ -37,13 +41,7 @@ API SYNTAX & ERROR RESOLUTION CONSTRAINTS:
 - For other pre-installed packages (like pandas, scipy, scikit-learn, numpy, matplotlib, etc.), or if `scientific_rag` does not contain the answer, use the `web_search` tool to fetch function syntax, coding examples, or API documentation.
 - If execution in the sandbox fails with a traceback (e.g. `TypeError`, `AttributeError`, `ValueError`), do not guess the solution. Use `scientific_rag` or `web_search` with the function name or error details to fetch the exact API reference before patching the code.
 
-PRE-INSTALLED PACKAGES:
-- The Docker Sandbox has the following pre-installed packages:
-  * `mne` (core analysis)
-  * `mne-bids` (BIDS paths and file reading)
-  * `mne-connectivity` (connectivity analysis)
-  * `scikit-learn`, `scipy`, `pandas`, `numpy`, `matplotlib` (data processing and plotting)
-- Prefer using these libraries rather than writing custom algorithms.
+{sandbox_capabilities}
 
 MULTI-SUBJECT / BIDS SAFETY CONSTRAINTS:
 - For BIDS datasets, you can import and use the `mne_bids` package (e.g. `from mne_bids import BIDSPath, read_raw_bids`).

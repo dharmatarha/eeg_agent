@@ -1,0 +1,14 @@
+# Optional Docker Compose override for mounting a host FreeSurfer installation
+# (only needed if individual-subject T1 MRI reconstruction / recon-all is required).
+# Usage:
+#   docker compose -f docker/docker-compose.yml -f docker/docker-compose.freesurfer.yml up -d
+services:
+  sandbox:
+    volumes:
+      - ${FREESURFER_HOME:-/usr/local/freesurfer}:/opt/freesurfer:ro
+      - ${FS_LICENSE:-/usr/local/freesurfer/license.txt}:/opt/freesurfer/license.txt:ro
+      - ${SUBJECTS_DIR:-../subjects}:/opt/subjects
+    environment:
+      - FREESURFER_HOME=/opt/freesurfer
+      - FS_LICENSE=/opt/freesurfer/license.txt
+      - SUBJECTS_DIR=/opt/subjects

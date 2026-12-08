@@ -15,6 +15,13 @@ The EEG-ADK Multi-Agent System loads settings from `config.json` at the root of 
 | `embedding_provider` | `string` | `"vllm"` | Choices: `"gemini"`, `"local"` (HuggingFace), or `"vllm"`. Sets the provider for text embedding calculations. |
 | `embedding_model` | `string` | `"BAAI/bge-small-en-v1.5"` | Embedding model identifier used for RAG database indexing and searches. |
 
+> **Hard Requirement — Knowledge Base Compatibility:** The pre-built vector knowledge base in `./chroma_data` is indexed with `embedding_provider: "gemini"` and `embedding_model: "models/gemini-embedding-001"` (see root `config.json`). Keep these embedding settings and `GOOGLE_API_KEY` configured even if you switch `llm_provider` for chat/planning/coding; changing the embedding model requires a full RAG re-ingestion (`python scripts/ingest_rag_data.py --force`) to avoid incompatible vector dimensions/spaces.
+
+> **Multi-Provider Considerations:**
+> * **Multimodal Critic Requirement:** The Critic agent (`src/agents/critic.py`) sends base64 PNG plots via `image_url` blocks. Any configured `critic` model/provider must support multimodal vision inputs (unlike text-only chat/reasoning models).
+> * **Reasoning Models & Tool Calling:** When using OpenAI-compatible reasoning/thinking models, verify `temperature` parameter compatibility and confirm multi-turn ReAct tool calling preserves tool/reasoning state across turns.
+> * **Decoupled Embeddings:** Always keep `embedding_provider` / `embedding_model` independent of `llm_provider`.
+
 ---
 
 ## RAG Ingestion Settings (`ingestion`)
@@ -48,7 +55,9 @@ Controls the chunking parameters for populating the ChromaDB vector collections 
 * `gateway_url` (default: `"http://localhost:8888"`): Address of the Jupyter Gateway service.
 * `ws_gateway_url` (default: `"ws://localhost:8888"`): WebSocket address of the Jupyter Gateway.
 * `jupyter_token` (default: `"eeg_adk_sandbox_token"`): Token to authorize commands to the Jupyter Gateway.
-* `timeout` (default: `300.0`): Execution timeout in seconds per sandbox code block (overridden by `SANDBOX_TIMEOUT`).
+* `timeout` (default: `300`): Execution timeout in seconds per sandbox code block (overridden by `SANDBOX_TIMEOUT`).
+* `memory_limit` (default: `"24g"`): Configured sandbox container RAM ceiling surfaced to Planner, Executor, and Critic prompts (overridden by `SANDBOX_MEMORY_LIMIT`).
+* `backend_memory_limit` (default: `"8g"`): Configured FastAPI backend RAM ceiling surfaced for output/plot size discipline (overridden by `BACKEND_MEMORY_LIMIT`).
 
 ---
 
@@ -76,3 +85,5 @@ Environment variables override values in `config.json` and control runtime paths
 | `WS_GATEWAY_URL` | Overrides `sandbox.ws_gateway_url`. |
 | `JUPYTER_TOKEN` | Overrides `sandbox.jupyter_token`. |
 | `SANDBOX_TIMEOUT` | Overrides `sandbox.timeout` in seconds. |
+| `SANDBOX_MEMORY_LIMIT` | Overrides `sandbox.memory_limit` (e.g. `"24g"`). |
+| `BACKEND_MEMORY_LIMIT` | Overrides `sandbox.backend_memory_limit` (e.g. `"8g"`). |

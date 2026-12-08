@@ -42,7 +42,7 @@ The system delegates specialized tasks to three primary agents, each configured 
 - **Key Behaviors:** 
   - Scans raw data file headers using the `metadata_extractor` tool (for single files) or the `bids_inspector` tool (for BIDS datasets/directories) to understand subjects, tasks, channels, and triggers without fully loading the data.
   - Queries the offline Vector Database (`scientific_rag`) to automatically populate missing standard parameters (like standard filter cutoffs).
-  - Outlines multi-subject loop and grand average architectures for group analyses.
+  - Outlines multi-subject loop and grand average architectures for group analyses, guided by the shared sandbox capabilities & resource-limits manifest (`src/utils/sandbox_env.py`: installed libraries, pre-baked `fsaverage`, headless `Agg` plotting, `24g` RAM, and `300s` cell timeout).
   - Outputs a structured Analysis Plan that is presented to the user for Human-in-the-Loop (HITL) approval (via terminal inputs or custom Next.js UI cards) before any code executes.
 
 ### 💻 Executor (Programmer)
@@ -51,6 +51,7 @@ The system delegates specialized tasks to three primary agents, each configured 
 - **Core Function:** Writes and runs MNE-Python scripts to fulfill the Analysis Plan.
 - **Key Behaviors:**
   - Operates safely inside a **Stateful Jupyter Sandbox** via the `stateful_jupyter_exec` WebSocket tool. Data loaded in previous turns is retained in memory.
+  - Receives the shared sandbox capabilities manifest (`src/utils/sandbox_env.py`) covering pre-installed libraries (`mne`, `mne-bids`, `mne-connectivity`, `mne-bids-pipeline`, `nibabel`, `pooch`, `h5io`, `edfio`, `nilearn`, `scipy`, `scikit-learn`, `pandas`, `numpy`, `matplotlib`), pre-cached `fsaverage`, headless 2D plotting (`MPLBACKEND=Agg`), `24g` RAM / `300s` per-cell timeout constraints, and moderate plot DPI / concise stdout discipline.
   - Adheres strictly to memory-safe constraints (`preload=False` and `MNE_MEMMAP_MIN_SIZE='10M'`) to prevent Out-Of-Memory (OOM) crashes on local hardware.
   - Recursively debugs and self-corrects: If an execution returns an error traceback, it analyzes the error, consults RAG or queries the internet via `web_search`, and rewrites the logic autonomously.
 
@@ -62,8 +63,8 @@ The system delegates specialized tasks to three primary agents, each configured 
   - Reviews the original `user_directive`, the `analysis_plan`, the exact `executed_code_blocks`, the `execution_logs`, and visually inspects generated Base64 plots.
   - Performs critical checks:
     - **Adherence to Plan:** Ensures the executed code conforms to the planned methodology.
-    - **Memory Safety & Sandbox constraints:** Checks that `preload=False`, `MNE_MEMMAP_MIN_SIZE` configuration, and loop-level memory management (`gc.collect()`, Matplotlib closure) are followed.
-    - **Library Auditing:** Audits imports to ensure only supported libraries (`mne`, `mne-bids`, `mne-connectivity`) are used.
+    - **Memory Safety & Sandbox constraints:** Checks that `preload=False`, `MNE_MEMMAP_MIN_SIZE` configuration, sandbox RAM/timeout limits, moderate plot DPI, concise stdout, and loop-level memory management (`gc.collect()`, Matplotlib closure) are followed.
+    - **Library Auditing:** Audits imports against the shared `SANDBOX_PACKAGES` allowlist (`get_allowed_library_summary()`).
     - **SNR & Artifact Validation:** Audits plots for ocular, muscle, and bad-channel artifacts.
   - Returns `REJECT` alongside detailed feedback if any code checks fail or artifacts remain, routing control back to the Executor.
   - Returns `APPROVE` when acceptable, synthesizing a final, manuscript-ready Methods & Results section based on the actual executed code.

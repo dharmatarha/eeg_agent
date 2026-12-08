@@ -18,6 +18,16 @@ WS_GATEWAY_URL = config.get_val("sandbox.ws_gateway_url", "WS_GATEWAY_URL")
 TOKEN = config.get_val("sandbox.jupyter_token", "JUPYTER_TOKEN")
 
 kernel_id = None
+_sandbox_env_cache: dict[str, dict] = {}
+
+
+def _reset_cached_kernel() -> None:
+    """Clear the cached kernel ID and its probed environment info."""
+    global kernel_id
+    if kernel_id:
+        _sandbox_env_cache.pop(kernel_id, None)
+    kernel_id = None
+
 
 def get_or_create_kernel():
     global kernel_id
@@ -34,7 +44,7 @@ def get_or_create_kernel():
                 return kernel_id
         except urllib.error.URLError as e:
             logger.warning("Cached Jupyter kernel %s is no longer available (%s); resetting.", kernel_id, e)
-            kernel_id = None
+            _reset_cached_kernel()
 
     logger.debug("Checking for active Jupyter kernels at %s...", GATEWAY_URL)
     # 2. Try to list existing kernels (e.g., across backend restarts)
@@ -81,14 +91,13 @@ def stateful_jupyter_exec(code_string: str) -> str:
     if TOKEN:
         ws_url += f"?token={TOKEN}"
         
-    global kernel_id
     logger.debug("Connecting to WebSocket gateway at %s...", WS_GATEWAY_URL)
     try:
         # Set socket connection timeout to 60 seconds
         ws = websocket.create_connection(ws_url, timeout=60)
     except Exception as e:
         logger.error("WebSocket connection failed: %s", e)
-        kernel_id = None
+        _reset_cached_kernel()
         return json.dumps({"logs": f"WebSocket connection failed: {e}", "error": True, "images": []})
     
     # Configure total execution timeout
@@ -191,3 +200,64 @@ def stateful_jupyter_exec(code_string: str) -> str:
     }
     
     return json.dumps(response_obj)
+
+
+def probe_sandbox_environment(force: bool = False) -> dict:
+    """
+    Probe the live Jupyter sandbox kernel once for installed package versions,
+    MNE_DATA/fsaverage availability, FreeSurfer presence, CPU count, and cgroup RAM limit.
+    Results are cached per active kernel_id.
+    """
+    global kernel_id
+    if not force and kernel_id and kernel_id in _sandbox_env_cache:
+        return _sandbox_env_cache[kernel_id]
+
+    from src.utils.sandbox_env import SANDBOX_PACKAGES
+
+    pkg_list = list(SANDBOX_PACKAGES.keys())
+    probe_code = (
+        "import importlib.metadata, json, os\n"
+        f"pkgs = {pkg_list!r}\n"
+        "versions = {}\n"
+        "for p in pkgs:\n"
+        "    try:\n"
+        "        versions[p] = importlib.metadata.version(p)\n"
+        "    except Exception:\n"
+        "        versions[p] = None\n"
+        "mne_data = os.environ.get('MNE_DATA') or os.path.expanduser('~/mne_data')\n"
+        "fsavg_dir = os.path.join(mne_data, 'MNE-fsaverage-data', 'fsaverage')\n"
+        "mem_limit = None\n"
+        "for path in ('/sys/fs/cgroup/memory.max', '/sys/fs/cgroup/memory/memory.limit_in_bytes'):\n"
+        "    if os.path.exists(path):\n"
+        "        try:\n"
+        "            val = open(path).read().strip()\n"
+        "            if val != 'max':\n"
+        "                b = int(val)\n"
+        "                if b < (1 << 50):\n"
+        "                    mem_limit = f'{b / (1024**3):.1f} GiB'\n"
+        "            break\n"
+        "        except Exception:\n"
+        "            pass\n"
+        "print(json.dumps({\n"
+        "    'packages': versions,\n"
+        "    'mne_data': mne_data,\n"
+        "    'fsaverage_cached': os.path.isdir(fsavg_dir),\n"
+        "    'freesurfer_available': bool(os.environ.get('FREESURFER_HOME') and os.path.isdir(os.environ['FREESURFER_HOME'])),\n"
+        "    'cpu_count': os.cpu_count(),\n"
+        "    'memory_limit': mem_limit,\n"
+        "    'mpl_backend': os.environ.get('MPLBACKEND'),\n"
+        "}))\n"
+    )
+
+    try:
+        raw = stateful_jupyter_exec.invoke(probe_code)
+        res = json.loads(raw)
+        if res.get("error"):
+            return {"error": res.get("logs", "Probe execution failed")}
+        info = json.loads(res.get("logs", "").strip().splitlines()[-1])
+        if kernel_id:
+            _sandbox_env_cache[kernel_id] = info
+        return info
+    except Exception as e:
+        logger.warning("Sandbox environment probe failed: %s", e)
+        return {"error": str(e)}

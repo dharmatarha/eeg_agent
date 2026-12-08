@@ -17,16 +17,32 @@ sys.path.append(os.path.abspath(os.path.join(os.path.dirname(__file__), "..")))
 from dotenv import load_dotenv
 load_dotenv(override=True)
 
-from src.tools.jupyter_exec import stateful_jupyter_exec
+from src.tools.jupyter_exec import stateful_jupyter_exec, probe_sandbox_environment
 
 def main():
     """
     Main execution routine for sandbox verification.
 
-    Connects to the Jupyter kernel gateway, executes imports and verification,
-    and prints out system logs and GPU information from the container.
+    Connects to the Jupyter kernel gateway, probes installed packages, MNE template
+    caches, and container resource limits, and checks GPU availability via nvidia-smi.
     """
     print("Testing connection to Docker Jupyter Sandbox...")
+    env_info = probe_sandbox_environment(force=True)
+    if "error" in env_info:
+        print("\n❌ Sandbox environment probe failed!")
+        print(env_info["error"])
+        sys.exit(1)
+
+    print("\n--- Sandbox Environment Summary ---")
+    print("CPU count:", env_info.get("cpu_count"))
+    print("Cgroup memory limit:", env_info.get("memory_limit") or "unlimited / host")
+    print("MNE_DATA:", env_info.get("mne_data"), "| fsaverage cached:", env_info.get("fsaverage_cached"))
+    print("FreeSurfer mounted:", env_info.get("freesurfer_available"))
+    print("MPLBACKEND:", env_info.get("mpl_backend"))
+    print("Installed packages:")
+    for pkg, ver in (env_info.get("packages") or {}).items():
+        print(f"  - {pkg}: {ver or 'MISSING'}")
+
     code = """
 import sys
 import mne

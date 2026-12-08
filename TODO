@@ -9,9 +9,21 @@ Final report
 - [x] (1) The primary displayed output should be only the "real" final report, with the summary of the results. The full, detailed summary including the retrieved chunks, the initial ask, etc. should be displayed in a separate part, only after the final summary.
 
 Sandbox
-- [ ] (1) Make freesurfer available for the executor agent in the sandbox.
-- [ ] (2) Check if the executor agent is aware of the various tools available in the sandbox.
-- [ ] (3) Check if the executor is aware of the memory limitations of the sandbox
+- [x] (1) Enable reliable template source-space workflows WITHOUT baking full FreeSurfer into `docker/Dockerfile.sandbox` (10–15 GB + license + hours-long `recon-all` incompatible with interactive turns):
+  - Explicitly install `pooch`, `nibabel`, `h5io`, and `edfio` in `docker/Dockerfile.sandbox` so `mne.datasets.fetch_fsaverage()` and common I/O work out of the box.
+  - Pre-bake `fsaverage` into the image or mount a persistent host `MNE_DATA` volume so template downloads persist across container recreations.
+  - Add headless plotting guidance (2D Matplotlib/Nilearn projections or offscreen PyVista/OSMesa instead of interactive Qt/VTK windows).
+  - (Optional) Provide a Docker Compose override (`docker/docker-compose.freesurfer.yml`) to mount a host FreeSurfer installation + `FS_LICENSE` read-only only if individual-subject T1 MRI `recon-all` is ever needed.
+- [x] (2) Eliminate prompt/image drift for sandbox tool awareness:
+  - Share a single-source-of-truth sandbox capabilities manifest (`src/utils/sandbox_env.py`, plus `probe_sandbox_environment()`) across **Planner**, **Executor**, and **Critic** (fixing missing `mne-bids-pipeline` in `src/agents/executor.py`, vague library auditing in `src/agents/critic.py`, and Planner's lack of sandbox package/mount/headless awareness).
+- [x] (3) Make both **Planner** and **Executor** aware of sandbox and backend resource limits:
+  - Inject container memory cap (`24g` / cgroup limit) and per-cell `SANDBOX_TIMEOUT` (`300s`) dynamically so multi-subject loops are split/checkpointed across cells instead of timing out.
+  - Protect the `8g` backend and `checkpoints.sqlite` from OOM/bloat by keeping figure DPI moderate (`100–150`) and avoiding dumping large arrays to stdout.
 
 LLM
-- [ ] (1) Add support for Deepseek models and Qwen3.6 models if there is supported provider for them
+- [ ] (1) Add support for **Qwen4 Max** (`qwen4-max` via Alibaba Cloud DashScope or `qwen/qwen4-max` via OpenRouter) and **MiniMax M4** (`minimax/minimax-m4` via OpenRouter) via a generalized OpenAI-compatible / OpenRouter provider in `src/agents/llm_factory.py` (both are natively multimodal with 1M context, supporting Planner, Executor, and VLM Critic).
+- [ ] (2) Account for multi-provider risks and compatibility constraints:
+  - **Hard requirement — Gemini embeddings:** Keep `embedding_provider: "gemini"` + `embedding_model: "models/gemini-embedding-001"` (and `GOOGLE_API_KEY`) decoupled from `llm_provider`, as it is required for compatibility with the existing `chroma_data/` knowledge base (switching embeddings requires full RAG re-ingestion).
+  - **Per-role provider/model overrides:** Allow independent `planner`, `executor`, and `critic` model/provider settings so text-only or specialized models can be mixed with a multimodal VLM Critic.
+  - **Reasoning/thinking-mode quirks:** Handle default deep-thinking/reasoning outputs (e.g., `qwen4-max`, `minimax-m4`) cleanly across multi-turn LangGraph ReAct tool calls, `temperature` restrictions, Planner plan-malformation checks, and Critic `APPROVE`/`REJECT` parsing.
+  - **Multimodal payload verification:** Validate base64 PNG `image_url` payloads in `src/agents/critic.py` against OpenRouter/DashScope endpoints and cap plot sizes/DPI appropriately.
