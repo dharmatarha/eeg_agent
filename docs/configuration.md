@@ -37,12 +37,14 @@ The EEG-ADK Multi-Agent System loads settings from `config.json` at the root of 
 Controls the chunking parameters for populating the ChromaDB vector collections under `rag_docs/`.
 
 * **`articles`** (Scientific Papers)
-  * `chunk_size` (default: `1500`): Character chunk size.
-  * `chunk_overlap` (default: `300`): Chunk overlap size.
+  * `docling_max_tokens` (default: `512`): Tokenizer token budget for Docling's `HybridChunker`.
+  * `chunk_size` (fallback default: `1500`; root `config.json`: `2000`): Character chunk size for the `pypdf` fallback splitter.
+  * `chunk_overlap` (fallback default: `300`; root `config.json`: `400`): Character chunk overlap size for the `pypdf` fallback splitter.
   * `summary_max_chars` (default: `10000`): Size limit for generated paper summaries.
 * **`books`** (Reference Textbooks)
-  * `chunk_size` (default: `2000`): Character chunk size.
-  * `chunk_overlap` (default: `300`): Chunk overlap size.
+  * `docling_max_tokens` (default: `512`): Tokenizer token budget for Docling's `HybridChunker`.
+  * `chunk_size` (fallback default: `2000`; root `config.json`: `3000`): Character chunk size for the `pypdf` fallback splitter.
+  * `chunk_overlap` (fallback default: `300`; root `config.json`: `500`): Character chunk overlap size for the `pypdf` fallback splitter.
 * **`api_docs`** (MNE-Python API Documentation)
   * `parent_chunk_size` (default: `2000`): Large parent document chunk size.
   * `parent_chunk_overlap` (default: `200`): Parent document overlap.
@@ -53,8 +55,8 @@ Controls the chunking parameters for populating the ChromaDB vector collections 
 
 ## Retrieval Settings (`retrieval`)
 
-* `methods_k` (default: `2`): Number of scientific paper chunks to retrieve for context in the Planner.
-* `api_k` (default: `2`): Number of API reference documentation chunks to retrieve for debugging in the Executor.
+* `methods_k` (fallback default: `2`; root `config.json`: `5`): Number of scientific paper chunks to retrieve for context in the Planner.
+* `api_k` (fallback default: `2`; root `config.json`: `3`): Number of API reference documentation chunks to retrieve for debugging in the Executor.
 
 ---
 
@@ -74,7 +76,7 @@ Controls the chunking parameters for populating the ChromaDB vector collections 
 * **`planner`**
   * `temperature` (default: `0.0`): LLM sampling temperature for plan proposals.
 * **`executor`**
-  * `max_retries` (default: `5`): Maximum retry count for self-debugging loops.
+  * `max_retries` (default: `5`): Maximum retry count for both execution error recovery (`error_count`) and repeated Critic rejections (`retry_count`).
 * **`critic`**
   * `max_images` (default: `8`): Maximum number of generated plots sent to the Critic VLM per review turn.
   * `max_image_bytes` (default: `1500000`): Byte threshold above which oversized PNG plots are downscaled before sending.
@@ -132,11 +134,15 @@ Environment variables override values in `config.json` and control runtime paths
 | `OPENAI_COMPAT_API_KEY` | Optional API key for `"openai_compatible"` endpoints. |
 | `EEG_DATA_DIR` | Host/container directory containing EEG datasets (default: `./data`). |
 | `ADMIN_API_KEY` | Optional secret; when set, `DELETE /api/runs/{run_id}` requires a matching `X-Admin-Key` header. |
+| `CORS_ORIGINS` | Comma-separated allowed origins for the FastAPI bridge (default: `http://localhost:3000,http://127.0.0.1:3000`). |
+| `NEXT_PUBLIC_API_URL` | Optional build-time backend URL override for `ui/Dockerfile`; when unset, the UI auto-detects `<browser-protocol>//<browser-host>:8000`. |
+| `INSTALL_INGEST` | Optional Docker build arg for `docker/Dockerfile.backend` (`true` installs heavy Docling ingestion deps inside the image; default `false`). |
 | `LLM_PROVIDER` | Overrides `llm_provider` (`"gemini"`, `"openrouter"`, `"dashscope"`, `"minimax"`, `"openai_compatible"`, or `"vllm"`). |
 | `<ROLE>_LLM_PROVIDER` | Per-role provider override (`PLANNER_LLM_PROVIDER`, `EXECUTOR_LLM_PROVIDER`, `CRITIC_LLM_PROVIDER`, `SUMMARIZER_LLM_PROVIDER`). |
 | `<ROLE>_LLM_MODEL` | Per-role model override (`PLANNER_LLM_MODEL`, `EXECUTOR_LLM_MODEL`, `CRITIC_LLM_MODEL`, `SUMMARIZER_LLM_MODEL`). |
 | `<ROLE>_TEMPERATURE` | Per-role temperature override (`PLANNER_TEMPERATURE`, `EXECUTOR_TEMPERATURE`, `CRITIC_TEMPERATURE`, `SUMMARIZER_TEMPERATURE`). |
 | `EMBEDDING_PROVIDER` | Overrides `embedding_provider` (`"gemini"`, `"local"`, or `"vllm"`). |
+| `EMBEDDING_MODEL` | Overrides `embedding_model` (keep `models/gemini-embedding-001` for existing `./chroma_data`). |
 | `GATEWAY_URL` | Overrides `sandbox.gateway_url`. |
 | `WS_GATEWAY_URL` | Overrides `sandbox.ws_gateway_url`. |
 | `JUPYTER_TOKEN` | Overrides `sandbox.jupyter_token`. |

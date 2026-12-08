@@ -1,0 +1,8 @@
+# Optional heavy dependencies for offline RAG ingestion (Docling layout parsing,
+# local HuggingFace embeddings, and MNE documentation scraping)
+docling
+unstructured[pdf]
+langchain-huggingface
+sentence-transformers
+beautifulsoup4
+requests

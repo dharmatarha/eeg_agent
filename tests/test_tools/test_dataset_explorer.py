@@ -62,6 +62,31 @@ def test_dataset_explorer_read(tmp_path, monkeypatch):
     assert len(res_trunc["content"]) == 10
     assert res_trunc["truncated"] is True
 
+
+def test_dataset_explorer_read_multibyte_utf8_byte_truncation(tmp_path, monkeypatch):
+    monkeypatch.setenv("EEG_DATA_DIR", str(tmp_path))
+    f = tmp_path / "utf8_notes.txt"
+    text = "EEG microvolts: 12.5 μV — α/β bands"
+    raw_len = len(text.encode("utf-8"))
+    assert raw_len > len(text)
+    f.write_text(text, encoding="utf-8")
+
+    # Full read when byte size == max_bytes must NOT be flagged truncated
+    res_full = json.loads(
+        dataset_explorer.invoke({"action": "read", "path": str(f), "max_bytes": raw_len})
+    )
+    assert res_full["size_bytes"] == raw_len
+    assert res_full["read_bytes"] == raw_len
+    assert res_full["truncated"] is False
+    assert res_full["content"] == text
+
+    # Partial read smaller than raw byte length must report truncated=True cleanly
+    res_part = json.loads(
+        dataset_explorer.invoke({"action": "read", "path": str(f), "max_bytes": 25})
+    )
+    assert res_part["read_bytes"] == 25
+    assert res_part["truncated"] is True
+
 @patch("mne.io.read_raw")
 def test_dataset_explorer_verify_consistency_consistent(mock_read_raw, tmp_path, monkeypatch):
     monkeypatch.setenv("EEG_DATA_DIR", str(tmp_path))

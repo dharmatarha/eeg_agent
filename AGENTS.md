@@ -32,13 +32,15 @@ The system delegates specialized tasks to three primary agents, each configured 
       |                               |                               |
       +--> metadata_extractor         +--> stateful_jupyter_exec      +--> Visual SNR
       +--> bids_inspector             +--> web_search                 +--> Matplotlib checks
-      +--> scientific_rag             +--> scientific_rag             +--> Audit methods
+      +--> dataset_explorer           +--> scientific_rag             +--> Audit methods
+      +--> scientific_rag             +--> read_reference_run_file
+      +--> read_reference_run_file
 ```
 
 ### 🧠 Lead Planner (Strategist)
 - **Role:** Neuroinformatics & Workflow Design
 - **Source File:** `src/agents/planner.py`
-- **Core Function:** Translates vague user descriptions (e.g., "clean the N400 data") into concrete, technical MNE-Python analysis plans.
+- **Core Function:** Translates vague user descriptions (e.g., "clean the N400 data") and Phase 0 pre-extracted `raw_metadata` into concrete, technical MNE-Python analysis plans (raising a clear error if 3 generation attempts fail malformation checks).
 - **Key Behaviors:** 
   - Scans raw data file headers using the `metadata_extractor` tool (for single files) or the `bids_inspector` tool (for BIDS datasets/directories) to understand subjects, tasks, channels, and triggers without fully loading the data.
   - Queries the offline Vector Database (`scientific_rag`) to automatically populate missing standard parameters (like standard filter cutoffs).
@@ -92,13 +94,13 @@ The interaction between the agents is strictly governed by a LangGraph state mac
 1. **Initialization:** The state initializes with the user's `user_directive`, extracted `raw_metadata`, and an optional `reference_run` memory object parsed from a past session.
 2. **Planning:** The Planner formulates the `analysis_plan`.
 3. **Human-in-the-Loop (HITL):** Execution explicitly pauses here. The user must review the plan:
-   * **In CLI Mode:** The user is prompted in the shell to approve or type corrective feedback.
-   * **In Web UI Mode:** The state is set to `awaiting_hitl`. The FastAPI backend streams this state change over WebSockets. The frontend UI renders an interactive **Plan Review Card** containing `Approve` and `Request Changes` (with a text area for comments) buttons. 
-   * **Plan Revision Loop:** When the user clicks `Request Changes` and provides natural language feedback, the backend updates the graph state with `planner_feedback` and loops back to the **Lead Planner** agent to generate a revised analysis plan. When `Approve` is clicked, the state is marked as approved, the revision loop exits, and the execution proceeds to the **Executor**.
+   * **In CLI Mode:** The user is prompted in the shell to press `ENTER` to approve, type feedback to revise, or type `reject` to abort.
+   * **In Web UI Mode:** The state is set to `awaiting_hitl`. The FastAPI backend streams this state change over WebSockets. The frontend UI renders an interactive **Plan Review** card with **Approve**, **Edit** → **Request Plan Revision** (with feedback), and **Reject** actions.
+   * **Plan Revision Loop:** When feedback is submitted via **Request Plan Revision**, the backend updates the graph state with `planner_feedback` and loops back to the **Lead Planner** agent to generate a revised analysis plan. When **Approve** is clicked, the state is marked as approved and execution proceeds to the **Executor** (while **Reject** emits a `rejected` event and stops cleanly without launching execution).
 4. **Execution Loop:** 
-   - The Executor generates and runs the code.
+   - The Executor generates and runs code inside the sandbox (tagging `executed_code_blocks` with 1-based `iteration`), streaming live progress to the Web UI while `AgentProgressCallbackHandler` updates phase transitions (`executor` ↔ `critic`) accurately.
    - The Critic reviews the outputs.
-   - If the Critic rejects the output (e.g., poor data quality or unhandled errors), control loops back to the Executor. This recursive loop has a hardcoded limit (e.g., 5 retries) to prevent infinite loops.
+   - If execution fails or the Critic rejects the output (e.g., poor data quality or unhandled errors), control loops back to the Executor up to `executor.max_retries` (capping both `error_count` and `retry_count` so non-crashing rejections never loop infinitely).
 5. **Finalization:** Once the Critic approves, the graph terminates, and the final state (containing the exact methodology and plots) is saved as a complete report along with a structured `run_memory.json` memory file.
 
 ---
@@ -118,7 +120,7 @@ By configuring `config.json` or environment variables (e.g., `LLM_PROVIDER`, `<R
 
 To ensure maximum transparency, reproducibility, and auditability, the system replaces ephemeral in-memory checkpointing with persistent session logging:
 
-1. **Persistent Checkpoints (`logs/checkpoints.sqlite`):** All execution states, variable bounds, and agent decisions are serialized into a local SQLite database using LangGraph's `SqliteSaver`. Each execution session is isolated using a unique `thread_id` (e.g., `run_YYYYMMDD_HHMMSS_uuid`) and can optionally be assigned a unique human-readable `name`.
+1. **Persistent Checkpoints (`logs/checkpoints.sqlite`):** Execution states are persisted via a shared `SqliteSaver` (`WAL` + `INCREMENTAL` auto-vacuum) keyed by unique `thread_id` (`run_YYYYMMDD_HHMMSS_uuid`) with optional custom `name`; intermediate checkpoint/write rows are pruned after finalization (`prune_intermediate_checkpoints`) to bound database growth.
 2. **Runs Database Index (`logs/checkpoints.sqlite`):** Active and completed runs are indexed in the `runs_index` table (including `name` and auto-generated `summary` columns). This allows the backend to serve searchable `/api/runs` queries, resolve runs by ID or name, reconcile orphaned active runs as `failed` on startup (`mark_interrupted_runs`), and cleanly delete past runs (pruning `runs_index`, `checkpoints`, `writes`, and `output/{run_id}/`).
 3. **Web Session Hydration:** When a client opens a session page (e.g. `http://localhost:3000/run/{thread_id}`), the FastAPI backend queries the SQLite checkpoints and `runs_index`, hydrates the frontend client, and opens finished runs directly on the **Summary** tab.
 4. **RAG Provenance Auditing:** All scientific queries, retrieval contexts, and documentation excerpts populated by `scientific_rag` are tracked inside the `rag_history` list. This enables researchers to verify the origin of all inferred parameters.

@@ -75,18 +75,20 @@ def dataset_explorer(action: str, path: str, pattern: str = None, max_bytes: int
             return json.dumps({"error": f"Path is not a valid file: {path}"})
             
         try:
-            with open(resolved_path, "r", encoding="utf-8", errors="ignore") as f:
-                content = f.read(max_bytes)
-            
+            with open(resolved_path, "rb") as f:
+                raw_bytes = f.read(max_bytes)
+
+            content = raw_bytes.decode("utf-8", errors="replace")
             file_size = os.path.getsize(resolved_path)
-            logger.info("Successfully read text file %s (%d bytes).", resolved_path, len(content))
+            read_bytes = len(raw_bytes)
+            logger.info("Successfully read text file %s (%d bytes).", resolved_path, read_bytes)
             return json.dumps({
                 "action": "read",
                 "file_path": path,
                 "size_bytes": file_size,
-                "read_bytes": len(content),
+                "read_bytes": read_bytes,
                 "content": content,
-                "truncated": file_size > len(content)
+                "truncated": file_size > read_bytes
             }, indent=2)
         except Exception as e:
             logger.error("Failed to read text file %s: %s", resolved_path, e)

@@ -34,11 +34,25 @@ export interface RunStateResponse {
   interrupted?: boolean;
 }
 
-const API_URL =
-  process.env.NEXT_PUBLIC_API_URL || "http://localhost:8000";
+/**
+ * Resolve the backend API base URL.
+ * Uses NEXT_PUBLIC_API_URL when explicitly set; otherwise derives the current
+ * browser hostname on port 8000 so LAN/remote deployments work without rebuilds.
+ */
+export function getApiUrl(): string {
+  const configured = process.env.NEXT_PUBLIC_API_URL?.trim();
+  if (configured) {
+    return configured.replace(/\/+$/, "");
+  }
+  if (typeof window !== "undefined") {
+    const { protocol, hostname } = window.location;
+    return `${protocol}//${hostname}:8000`;
+  }
+  return "http://localhost:8000";
+}
 
 async function fetchJson<T>(path: string, init?: RequestInit): Promise<T> {
-  const res = await fetch(`${API_URL}${path}`, {
+  const res = await fetch(`${getApiUrl()}${path}`, {
     ...init,
     headers: {
       "Content-Type": "application/json",
@@ -153,16 +167,18 @@ export async function getAuthConfig(): Promise<{
 
 /** Get the WebSocket URL for streaming a run. */
 export function getStreamUrl(runId: string): string {
-  const wsBase = API_URL.replace(/^http/, "ws");
-  return `${wsBase}/api/runs/${runId}/stream`;
+  const wsBase = getApiUrl().replace(/^http/, "ws");
+  return `${wsBase}/api/runs/${encodeURIComponent(runId)}/stream`;
 }
 
 /** Get the URL for a plot image. */
 export function getPlotUrl(runId: string, filename: string): string {
-  return `${API_URL}/api/runs/${runId}/plots/${filename}`;
+  return `${getApiUrl()}/api/runs/${encodeURIComponent(runId)}/plots/${encodeURIComponent(filename)}`;
 }
 
 /** Get the active or completed state of a run. */
 export async function getRunState(runId: string): Promise<RunStateResponse> {
-  return fetchJson<RunStateResponse>(`/api/runs/${runId}/state`);
+  return fetchJson<RunStateResponse>(
+    `/api/runs/${encodeURIComponent(runId)}/state`
+  );
 }

@@ -11,8 +11,8 @@ WORKDIR /app
 COPY --from=deps /app/node_modules ./node_modules
 COPY . .
 
-# Build argument for target API URL (accessible to browser at runtime)
-ARG NEXT_PUBLIC_API_URL=http://localhost:8000
+# Optional build-time override for API URL (leave empty to auto-detect host:8000 in browser)
+ARG NEXT_PUBLIC_API_URL=
 ENV NEXT_PUBLIC_API_URL=$NEXT_PUBLIC_API_URL
 
 RUN npm run build

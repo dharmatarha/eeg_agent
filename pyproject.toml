@@ -18,24 +18,43 @@ requires-python = ">=3.10"
 dependencies = [
     "langgraph",
     "langchain",
+    "langchain-classic",
     "langchain-openai",
+    "langchain-google-genai",
+    "langchain-chroma",
     "chromadb",
     "jupyter_client",
     "websockets",
+    "websocket-client",
     "pydantic",
     "mne",
     "python-dotenv",
-    "websocket-client",
-    "langchain-google-genai",
     "pypdf",
+    "lark",
+    "langgraph-checkpoint-sqlite",
+    "ddgs",
+    "Pillow",
+]
+
+[project.optional-dependencies]
+web = [
+    "fastapi",
+    "uvicorn[standard]",
+    "python-multipart",
+]
+ingest = [
+    "docling",
+    "unstructured[pdf]",
     "langchain-huggingface",
     "sentence-transformers",
-    "unstructured[pdf]",
-    "lark",
-    "langchain-chroma",
-    "docling",
-    "langgraph-checkpoint-sqlite",
-    "ddgs"
+    "beautifulsoup4",
+    "requests",
+]
+dev = [
+    "pytest",
+    "pytest-asyncio",
+    "pytest-mock",
+    "httpx",
 ]
 
 [project.scripts]

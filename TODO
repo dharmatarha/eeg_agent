@@ -36,15 +36,15 @@ Backend Logic, Resource Leaks & Tools
   - Fix `scrape_mne_docs.py`: move `from dotenv import load_dotenv` to module scope, ensure repo root is on `sys.path`, and replace non-deterministic `hash(url)` fallback filenames with `hashlib.md5` / `sha256`.
 
 Docker, Dependencies & Deployment
-- [ ] (1) Fix Docker RAG ingestion workflow (`docker/Dockerfile.backend`, `docker/docker-compose.yml`, `README.md`): copy/mount `scripts/` and `rag_docs/` (or document host-side / dedicated ingest container execution) so documented ingestion commands work out of the box.
-- [ ] (2) Declare all missing direct dependencies in `pyproject.toml` and `requirements.txt`: `Pillow`, `requests`, `beautifulsoup4`, and `langchain-classic` (or drop the legacy fallback once pinned to LangChain v1).
-- [ ] (3) Modernize and slim Docker images & deployment config (`docker/Dockerfile.backend`, `docker/Dockerfile.sandbox`, `ui/Dockerfile`, `src/web/server.py`):
-  - Provide a lighter CPU base image for `Dockerfile.sandbox` (keep CUDA devel image optional for GPU profile) and upgrade Python base from `3.10` to `3.12`.
-  - Split heavy ingestion dependencies (`docling`, `torch`, `sentence-transformers`, `unstructured[pdf]`) out of the runtime web backend image into an optional `ingest` extra.
-  - Make CORS `allow_origins` configurable via env var (e.g. `CORS_ORIGINS`) and support runtime API URL configuration (or Next.js proxy rewrites) for LAN/remote deployments.
+- [x] (1) Fix Docker RAG ingestion workflow (`docker/Dockerfile.backend`, `docker/docker-compose.yml`, `README.md`): copy/mount `scripts/` and `rag_docs/` (with optional `INSTALL_INGEST=true` build arg for Docling) so documented ingestion commands work out of the box.
+- [x] (2) Declare all missing direct dependencies in `pyproject.toml` and `requirements.txt`: `Pillow`, `requests`, `beautifulsoup4`, and `langchain-classic` (with heavy ingestion deps moved to `requirements-ingest.txt` / `[project.optional-dependencies] ingest`).
+- [x] (3) Modernize and slim Docker images & deployment config (`docker/Dockerfile.backend`, `docker/Dockerfile.sandbox`, `docker/Dockerfile.sandbox.gpu`, `ui/Dockerfile`, `ui/src/lib/api.ts`, `src/web/server.py`):
+  - Provide a lighter CPU `python:3.12-slim` base image for `Dockerfile.sandbox` (moving CUDA image into `Dockerfile.sandbox.gpu` + `docker-compose.gpu.yml`) and upgrade `Dockerfile.backend` base from `3.10` to `python:3.12-slim`.
+  - Split heavy ingestion dependencies (`docling`, `torch`, `sentence-transformers`, `unstructured[pdf]`) out of the runtime web backend image into optional `ingest` extras (`requirements-ingest.txt`).
+  - Make CORS `allow_origins` configurable via `CORS_ORIGINS` env var and support automatic runtime API URL detection (`window.location.hostname:8000`) for LAN/remote deployments.
 
 Minor Bugs, Dead Code & Repo Hygiene
-- [ ] (1) Remove unused legacy helpers `_list_past_runs()` and `_wait_for_hitl()` from `src/web/server.py`.
-- [ ] (2) Fix character-vs-byte truncation check in `dataset_explorer` (`src/tools/dataset_explorer.py` `action="read"`) so multi-byte UTF-8 files smaller than `max_bytes` are not falsely flagged `truncated: true`.
-- [ ] (3) Remove duplicate comment in `ui/src/providers/eeg-runtime.tsx` (lines 327-328).
-- [ ] (4) Clean up repository hygiene: review/delete or merge stale `add-tests` branch and triage open GitHub Issue `#1`.
+- [x] (1) Remove unused legacy helpers `_list_past_runs()` and `_wait_for_hitl()` from `src/web/server.py`.
+- [x] (2) Fix character-vs-byte truncation check in `dataset_explorer` (`src/tools/dataset_explorer.py` `action="read"`) so multi-byte UTF-8 files smaller than `max_bytes` are not falsely flagged `truncated: true`.
+- [x] (3) Remove duplicate comment in `ui/src/providers/eeg-runtime.tsx` (lines 327-328).
+- [ ] (4) Clean up repository hygiene: review/delete or merge stale `add-tests` branch and triage open GitHub Issue `#1`. *(Ignored for now per user.)*

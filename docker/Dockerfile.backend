@@ -1,5 +1,7 @@
-# Use official python slim image
-FROM python:3.10-slim
+# Use modern Python 3.12 slim image
+FROM python:3.12-slim
+
+ARG INSTALL_INGEST=false
 
 # Install system dependencies
 RUN apt-get update && apt-get install -y \
@@ -10,19 +12,21 @@ RUN apt-get update && apt-get install -y \
 # Set working directory
 WORKDIR /workspace
 
-# Copy dependencies first for caching
-COPY requirements.txt requirements-web.txt pyproject.toml ./
+# Copy dependencies first for layer caching
+COPY requirements.txt requirements-web.txt requirements-ingest.txt pyproject.toml ./
 
-# Install python dependencies
-RUN pip3 install --upgrade pip
-RUN pip3 install -r requirements-web.txt
+# Install Python runtime dependencies (and optional heavy Docling ingestion stack if enabled)
+RUN pip3 install --no-cache-dir --upgrade pip \
+    && pip3 install --no-cache-dir -r requirements-web.txt \
+    && if [ "$INSTALL_INGEST" = "true" ]; then pip3 install --no-cache-dir -r requirements-ingest.txt; fi
 
-# Copy the rest of the application
+# Copy application code and scripts
 COPY src/ ./src
+COPY scripts/ ./scripts
 COPY main.py config.json ./
 
-# Install package in editable/local mode
-RUN pip3 install -e .
+# Install package in editable mode without duplicating dependency resolution
+RUN pip3 install --no-cache-dir --no-deps -e .
 
 # Expose FastAPI port
 EXPOSE 8000

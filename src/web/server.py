@@ -315,10 +315,17 @@ app = FastAPI(
     lifespan=lifespan,
 )
 
-# CORS: allow the Next.js dev server
+def _get_cors_origins() -> list[str]:
+    """Return allowed CORS origins from CORS_ORIGINS env var or localhost defaults."""
+    raw = os.environ.get("CORS_ORIGINS", "")
+    origins = [origin.strip() for origin in raw.split(",") if origin.strip()]
+    return origins or ["http://localhost:3000", "http://127.0.0.1:3000"]
+
+
+# CORS: allow the Next.js UI (configurable via CORS_ORIGINS for LAN/custom hosts)
 app.add_middleware(
     CORSMiddleware,
-    allow_origins=["http://localhost:3000", "http://127.0.0.1:3000"],
+    allow_origins=_get_cors_origins(),
     allow_credentials=True,
     allow_methods=["*"],
     allow_headers=["*"],
@@ -596,39 +603,6 @@ def _extract_metadata(data_path: str, container_data_path: str) -> tuple[str, bo
         raw_metadata = metadata_extractor.invoke({"file_path": data_path})
 
     return raw_metadata, is_bids
-
-
-def _list_past_runs() -> list[dict]:
-    """List past runs from the output/ directory by reading their run_memory.json."""
-    runs = []
-    if not os.path.isdir(OUTPUT_DIR):
-        return runs
-
-    for entry in sorted(os.listdir(OUTPUT_DIR), reverse=True):
-        run_dir = os.path.join(OUTPUT_DIR, entry)
-        memory_path = os.path.join(run_dir, "run_memory.json")
-        if os.path.isdir(run_dir) and os.path.exists(memory_path):
-            try:
-                with open(memory_path, "r", encoding="utf-8") as f:
-                    mem = json.load(f)
-                runs.append(
-                    {
-                        "run_id": mem.get("thread_id", entry),
-                        "timestamp": mem.get("timestamp", ""),
-                        "directive": mem.get("user_directive", ""),
-                        "is_approved": mem.get("is_approved"),
-                    }
-                )
-            except Exception:
-                runs.append(
-                    {
-                        "run_id": entry,
-                        "timestamp": "",
-                        "directive": "(unable to read run memory)",
-                        "is_approved": None,
-                    }
-                )
-    return runs
 
 
 # ---------------------------------------------------------------------------
@@ -1569,32 +1543,3 @@ def _run_graph_phase_2(graph_app, config: dict, on_event=None) -> list[tuple[str
             if on_event is not None:
                 on_event(node_name, node_data)
     return events
-
-
-async def _wait_for_hitl(websocket: WebSocket) -> Optional[dict]:
-    """
-    Wait for a HITL response from the client.
-    Returns the parsed JSON command, or None if cancelled/disconnected.
-    """
-    try:
-        while True:
-            data = await websocket.receive_text()
-            try:
-                command = json.loads(data)
-            except json.JSONDecodeError:
-                await websocket.send_json(
-                    {"type": "error", "message": "Invalid JSON in command."}
-                )
-                continue
-
-            cmd_type = command.get("type")
-            if cmd_type == "hitl_response":
-                return command
-            elif cmd_type == "cancel":
-                return None
-            else:
-                await websocket.send_json(
-                    {"type": "error", "message": f"Unknown command type: {cmd_type}"}
-                )
-    except WebSocketDisconnect:
-        return None

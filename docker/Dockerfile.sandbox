@@ -1,14 +1,19 @@
-# Use NVIDIA CUDA base for GPU acceleration
-FROM nvidia/cuda:12.1.1-devel-ubuntu22.04
-# Install System Dependencies
+# Slim CPU-first Python 3.12 sandbox for headless MNE-Python execution
+# For NVIDIA GPU acceleration, use docker-compose.gpu.yml (Dockerfile.sandbox.gpu).
+FROM python:3.12-slim
+
+# Install minimal system dependencies for headless scientific rendering and archives
 RUN apt-get update && apt-get install -y \
-    python3-pip python3-dev git wget unzip \
-    libgl1-mesa-glx libqt5gui5 \
+    git \
+    wget \
+    unzip \
+    libgl1 \
+    libglib2.0-0 \
     && rm -rf /var/lib/apt/lists/*
 
-# Install Python Neuroimaging Stack
-RUN pip3 install --upgrade pip
-RUN pip3 install \
+# Install Python Neuroimaging & Jupyter Kernel Gateway Stack
+RUN pip3 install --no-cache-dir --upgrade pip \
+    && pip3 install --no-cache-dir \
     mne mne-bids mne-connectivity mne-bids-pipeline \
     nibabel pooch h5io edfio nilearn \
     scipy scikit-learn pandas matplotlib \
@@ -23,7 +28,7 @@ EXPOSE 8888
 # Work directory for execution
 WORKDIR /workspace
 
-# Set memory limit, template data directory, and headless plotting backend for MNE
+# Set memory mapping, template data directory, and headless plotting backend for MNE
 ENV MNE_MEMMAP_MIN_SIZE=10M
 ENV MNE_DATA=/opt/mne_data
 ENV MPLBACKEND=Agg

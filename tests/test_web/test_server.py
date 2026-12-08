@@ -1015,6 +1015,16 @@ class TestBackgroundExecution:
         finally:
             server.active_run = None
 
+    def test_cors_origins_parsing(self, monkeypatch):
+        """_get_cors_origins returns localhost defaults or comma-separated CORS_ORIGINS."""
+        from src.web.server import _get_cors_origins
+
+        monkeypatch.delenv("CORS_ORIGINS", raising=False)
+        assert _get_cors_origins() == ["http://localhost:3000", "http://127.0.0.1:3000"]
+
+        monkeypatch.setenv("CORS_ORIGINS", " http://192.168.1.50:3000 , https://eeg.example.com ")
+        assert _get_cors_origins() == ["http://192.168.1.50:3000", "https://eeg.example.com"]
+
 
 
 class TestAgentProgressCallbackHandler:

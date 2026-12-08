@@ -32,6 +32,8 @@ services:
     build:
       context: ..
       dockerfile: docker/Dockerfile.backend
+      args:
+        INSTALL_INGEST: ${INSTALL_INGEST:-false}
     restart: unless-stopped
     ports:
       - "8000:8000"
@@ -40,14 +42,19 @@ services:
       - ../output:/workspace/output
       - ../logs:/workspace/logs
       - ../chroma_data:/workspace/chroma_data
+      - ../rag_docs:/workspace/rag_docs:ro
       - ../config.json:/workspace/config.json
     environment:
       - GOOGLE_API_KEY=${GOOGLE_API_KEY}
       - LLM_PROVIDER=${LLM_PROVIDER:-}
+      - EMBEDDING_PROVIDER=${EMBEDDING_PROVIDER:-}
+      - EMBEDDING_MODEL=${EMBEDDING_MODEL:-}
       - OPENROUTER_API_KEY=${OPENROUTER_API_KEY:-}
       - DASHSCOPE_API_KEY=${DASHSCOPE_API_KEY:-}
       - MINIMAX_API_KEY=${MINIMAX_API_KEY:-}
       - OPENAI_COMPAT_API_KEY=${OPENAI_COMPAT_API_KEY:-}
+      - ADMIN_API_KEY=${ADMIN_API_KEY:-}
+      - CORS_ORIGINS=${CORS_ORIGINS:-}
       - EEG_DATA_DIR=/workspace/data
       - GATEWAY_URL=http://sandbox:8888
       - WS_GATEWAY_URL=ws://sandbox:8888
@@ -68,7 +75,7 @@ services:
       context: ../ui
       dockerfile: Dockerfile
       args:
-        - NEXT_PUBLIC_API_URL=http://localhost:8000
+        - NEXT_PUBLIC_API_URL=${NEXT_PUBLIC_API_URL:-}
     ports:
       - "3000:3000"
     depends_on:
