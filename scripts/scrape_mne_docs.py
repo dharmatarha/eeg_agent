@@ -6,15 +6,23 @@ extracts clean text (removing sidebar, headers, footers), and saves them
 as .txt files in the `rag_docs` directory for ChromaDB ingestion.
 """
 
+import argparse
+from concurrent.futures import ThreadPoolExecutor, as_completed
+import hashlib
+import logging
 import os
 import re
 import sys
-import argparse
-import logging
-import requests
-from bs4 import BeautifulSoup
 from urllib.parse import urljoin
-from concurrent.futures import ThreadPoolExecutor, as_completed
+
+from bs4 import BeautifulSoup
+from dotenv import load_dotenv
+import requests
+
+_PROJECT_ROOT = os.path.abspath(os.path.join(os.path.dirname(__file__), ".."))
+if _PROJECT_ROOT not in sys.path:
+    sys.path.insert(0, _PROJECT_ROOT)
+
 from src.utils.logging_config import setup_logging
 
 logger = logging.getLogger("eeg_agent.scrape")
@@ -144,9 +152,10 @@ def scrape_page(url, output_dir):
         else:
             filename = "doc_" + url.split('/')[-1].replace('.html', '.txt')
 
-    # Fallback for empty filenames
+    # Fallback for empty filenames (deterministic across processes)
     if not filename or filename == ".txt":
-        filename = f"scraped_{hash(url)}.txt"
+        url_digest = hashlib.sha256(url.encode("utf-8")).hexdigest()[:12]
+        filename = f"scraped_{url_digest}.txt"
 
     file_path = os.path.join(output_dir, filename)
     
@@ -287,5 +296,4 @@ def main():
     logger.info("  python scripts/ingest_rag_data.py --category api")
 
 if __name__ == "__main__":
-    from dotenv import load_dotenv
     main()

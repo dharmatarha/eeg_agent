@@ -11,11 +11,13 @@
   "embedding_model": "models/gemini-embedding-001",
   "ingestion": {
     "articles": {
+      "docling_max_tokens": 512,
       "chunk_size": 2000,
       "chunk_overlap": 400,
       "summary_max_chars": 10000
     },
     "books": {
+      "docling_max_tokens": 512,
       "chunk_size": 3000,
       "chunk_overlap": 500
     },

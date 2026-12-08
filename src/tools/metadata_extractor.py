@@ -33,6 +33,7 @@ def metadata_extractor(file_path: str) -> str:
         logger.error("File not found for metadata extraction: %s", resolved_file_path)
         return json.dumps({"error": f"File not found: {file_path}"})
     
+    raw = None
     try:
         # Preload=False ensures we don't load data into memory, just headers
         raw = mne.io.read_raw(resolved_file_path, preload=False, verbose='ERROR')
@@ -125,3 +126,9 @@ def metadata_extractor(file_path: str) -> str:
     except Exception as e:
         logger.error("Failed to extract metadata from %s: %s", file_path, e)
         return json.dumps({"error": f"Failed to extract metadata: {str(e)}"})
+    finally:
+        if raw is not None and hasattr(raw, "close"):
+            try:
+                raw.close()
+            except Exception:
+                pass

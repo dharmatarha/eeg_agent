@@ -314,3 +314,32 @@ def test_search_runs_and_delete_run(temp_db_path):
     assert conn.execute("SELECT * FROM checkpoints WHERE thread_id = 'run_a'").fetchall() == []
     assert conn.execute("SELECT * FROM writes WHERE thread_id = 'run_a'").fetchall() == []
     conn.close()
+
+
+def test_prune_intermediate_checkpoints_keeps_only_latest(temp_db_path):
+    """Verify intermediate checkpoint/write rows are pruned while keeping the latest state."""
+    from src.web.db import prune_intermediate_checkpoints
+
+    init_db(temp_db_path)
+    conn = sqlite3.connect(temp_db_path)
+    conn.execute("CREATE TABLE checkpoints (thread_id TEXT, checkpoint_id TEXT, data TEXT)")
+    conn.execute("CREATE TABLE writes (thread_id TEXT, checkpoint_id TEXT, data TEXT)")
+    for cid in ("cp_1", "cp_2", "cp_3"):
+        conn.execute("INSERT INTO checkpoints VALUES ('run_a', ?, ?)", (cid, f"payload_{cid}"))
+        conn.execute("INSERT INTO writes VALUES ('run_a', ?, ?)", (cid, f"write_{cid}"))
+    conn.execute("INSERT INTO checkpoints VALUES ('run_b', 'cp_other', 'keep')")
+    conn.commit()
+    conn.close()
+
+    pruned = prune_intermediate_checkpoints(temp_db_path, "run_a")
+    assert pruned == 4
+
+    conn = sqlite3.connect(temp_db_path)
+    remaining_a = conn.execute("SELECT checkpoint_id FROM checkpoints WHERE thread_id = 'run_a'").fetchall()
+    remaining_writes_a = conn.execute("SELECT checkpoint_id FROM writes WHERE thread_id = 'run_a'").fetchall()
+    remaining_b = conn.execute("SELECT checkpoint_id FROM checkpoints WHERE thread_id = 'run_b'").fetchall()
+    conn.close()
+
+    assert remaining_a == [("cp_3",)]
+    assert remaining_writes_a == [("cp_3",)]
+    assert remaining_b == [("cp_other",)]

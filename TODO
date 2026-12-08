@@ -19,17 +19,17 @@ Web UI, Bridge & Streaming
   - Set `isConnected = true` in `ws.onopen` (not before connect completes), add transient reconnect handling, and avoid marking a still-running backend job as `phase = "failed"` on a client socket error.
 
 Backend Logic, Resource Leaks & Tools
-- [ ] (1) Inject Phase 0 `raw_metadata` into `planner_node` (`src/graph/workflow.py`) so pre-extracted dataset metadata is actually used by the Planner instead of discarded.
-- [ ] (2) Fix SQLite connection leak in `build_workflow()` (`src/graph/workflow.py`, `src/web/server.py`): reuse a shared checkpointer/connection or close connections cleanly so `GET /api/runs/{run_id}/state` does not leak SQLite handles.
-- [ ] (3) Reconcile `AgentState` reducer semantics across retries (`src/graph/state.py`, `src/web/finalize.py`): align how `execution_logs`, `generated_plots`, and `executed_code_blocks` accumulate vs. overwrite across Executor retries so `analysis_pipeline.py`, saved plots, and `final_report.md` stay consistent.
-- [ ] (4) Fix `bids_inspector.py` defects (`src/tools/bids_inspector.py`):
+- [x] (1) Inject Phase 0 `raw_metadata` into `planner_node` (`src/graph/workflow.py`) so pre-extracted dataset metadata is actually used by the Planner instead of discarded.
+- [x] (2) Fix SQLite connection leak in `build_workflow()` (`src/graph/workflow.py`, `src/web/server.py`): reuse a shared checkpointer/connection or close connections cleanly so `GET /api/runs/{run_id}/state` does not leak SQLite handles.
+- [x] (3) Reconcile `AgentState` reducer semantics across retries (`src/graph/state.py`, `src/web/finalize.py`): align how `execution_logs`, `generated_plots`, and `executed_code_blocks` accumulate vs. overwrite across Executor retries so `analysis_pipeline.py`, saved plots, and `final_report.md` stay consistent.
+- [x] (4) Fix `bids_inspector.py` defects (`src/tools/bids_inspector.py`):
   - Map `representative_metadata["file_path"]` back to the container `/mnt/data/...` path instead of leaking the host/backend path.
   - Replace full-path substring check (`"derivatives" not in root and "tmp" not in root`) with relative path-component checking (matching `dataset_explorer.py`).
   - Sort `os.walk` results for deterministic representative file selection, add `"truncated": len(subjects) > 10` flag, and explicitly close `raw` after header inspection.
-- [ ] (5) Pass `OUTPUT_DIR` to `finalize_run(..., output_base_dir=OUTPUT_DIR)` in `run_execution_loop` (`src/web/server.py`) instead of `None`.
-- [ ] (6) Control `checkpoints.sqlite` size growth (`src/graph/workflow.py`, `src/web/db.py`): avoid persisting duplicate large base64 PNG payloads in every checkpoint transition (or store plot references on disk) and enable `PRAGMA auto_vacuum = INCREMENTAL` / periodic `VACUUM` after run deletion.
-- [ ] (7) Handle exhausted Planner malformation retries (`src/graph/workflow.py`): raise/surface a clear error or warning when all 3 planning attempts fail validation instead of silently returning a malformed plan.
-- [ ] (8) Optimize & harden RAG and ingestion (`src/agents/llm_factory.py`, `src/tools/rag_search.py`, `scripts/ingest_rag_data.py`, `scripts/scrape_mne_docs.py`):
+- [x] (5) Pass `OUTPUT_DIR` to `finalize_run(..., output_base_dir=OUTPUT_DIR)` in `run_execution_loop` (`src/web/server.py`) instead of `None`.
+- [x] (6) Control `checkpoints.sqlite` size growth (`src/graph/workflow.py`, `src/web/db.py`): avoid persisting duplicate large base64 PNG payloads in every checkpoint transition (or store plot references on disk) and enable `PRAGMA auto_vacuum = INCREMENTAL` / periodic `VACUUM` after run deletion.
+- [x] (7) Handle exhausted Planner malformation retries (`src/graph/workflow.py`): raise/surface a clear error or warning when all 3 planning attempts fail validation instead of silently returning a malformed plan.
+- [x] (8) Optimize & harden RAG and ingestion (`src/agents/llm_factory.py`, `src/tools/rag_search.py`, `scripts/ingest_rag_data.py`, `scripts/scrape_mne_docs.py`):
   - Lazy-import `torch` inside `get_embeddings()` only when `embedding_provider == "huggingface"`.
   - Cache embedding/ChromaDB/docstore clients in `scientific_rag` and validate/normalize the `target` parameter (reject or default invalid values instead of returning empty results).
   - Separate Docling `HybridChunker(max_tokens=...)` token limit from character-based `RecursiveCharacterTextSplitter(chunk_size=...)` budgets in `ingest_rag_data.py`.

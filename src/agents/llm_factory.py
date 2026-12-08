@@ -2,7 +2,6 @@ import logging
 import os
 from typing import Any, Optional
 
-import torch
 from langchain_google_genai import ChatGoogleGenerativeAI
 from langchain_openai import ChatOpenAI
 
@@ -210,6 +209,7 @@ def get_embeddings():
             google_api_key=os.environ.get("GOOGLE_API_KEY"),
         )
     elif embedding_provider == "local":
+        import torch
         from langchain_huggingface import HuggingFaceEmbeddings
 
         # Determine optimal device and precision options

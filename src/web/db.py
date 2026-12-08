@@ -1,14 +1,51 @@
-import os
-import sqlite3
+from contextlib import contextmanager
 import json
 import logging
+import os
+import sqlite3
 from typing import Optional, List, Dict, Any
 
 logger = logging.getLogger("eeg_agent.web.db")
 
+
 def _get_connection(db_path: str) -> sqlite3.Connection:
     """Return a database connection."""
     return sqlite3.connect(db_path, check_same_thread=False)
+
+
+@contextmanager
+def _db_connection(db_path: str):
+    """Open a SQLite connection, commit/rollback transaction, and always close it."""
+    conn = sqlite3.connect(db_path, check_same_thread=False)
+    try:
+        yield conn
+        conn.commit()
+    except Exception:
+        conn.rollback()
+        raise
+    finally:
+        conn.close()
+
+
+def _reclaim_sqlite_space(db_path: str, allow_full_vacuum: bool = False) -> None:
+    """Reclaim freed pages using incremental vacuum (or full VACUUM when needed)."""
+    if not os.path.exists(db_path):
+        return
+    conn = None
+    try:
+        conn = sqlite3.connect(db_path, check_same_thread=False, isolation_level=None)
+        mode_row = conn.execute("PRAGMA auto_vacuum").fetchone()
+        mode = mode_row[0] if mode_row else 0
+        if mode == 2:
+            conn.execute("PRAGMA incremental_vacuum")
+        elif allow_full_vacuum:
+            conn.execute("PRAGMA auto_vacuum = INCREMENTAL")
+            conn.execute("VACUUM")
+    except sqlite3.OperationalError as e:
+        logger.debug("Skipped SQLite space reclamation on %s: %s", db_path, e)
+    finally:
+        if conn is not None:
+            conn.close()
 
 def _normalize_name(name: Optional[str]) -> Optional[str]:
     """Strip whitespace from a run name and normalize empty strings to None."""
@@ -42,7 +79,11 @@ def init_db(db_path: str) -> None:
     db_dir = os.path.dirname(os.path.abspath(db_path))
     os.makedirs(db_dir, exist_ok=True)
     
-    with _get_connection(db_path) as conn:
+    with _db_connection(db_path) as conn:
+        try:
+            conn.execute("PRAGMA auto_vacuum = INCREMENTAL")
+        except sqlite3.OperationalError:
+            pass
         conn.execute("""
             CREATE TABLE IF NOT EXISTS runs_index (
                 run_id TEXT PRIMARY KEY,
@@ -88,7 +129,7 @@ def insert_run(
         approved_val = 1 if is_approved else 0
     clean_name = _normalize_name(name)
         
-    with _get_connection(db_path) as conn:
+    with _db_connection(db_path) as conn:
         conn.execute(
             """
             INSERT OR REPLACE INTO runs_index 
@@ -106,7 +147,7 @@ def update_run_status(
     is_approved: Optional[bool] = None
 ) -> None:
     """Update status and optionally is_approved for a run."""
-    with _get_connection(db_path) as conn:
+    with _db_connection(db_path) as conn:
         if is_approved is not None:
             approved_val = 1 if is_approved else 0
             conn.execute(
@@ -127,7 +168,7 @@ def resolve_run_id(db_path: str, identifier: str) -> Optional[str]:
     if not ident:
         return None
     try:
-        with _get_connection(db_path) as conn:
+        with _db_connection(db_path) as conn:
             row = conn.execute(
                 "SELECT run_id FROM runs_index WHERE run_id = ?",
                 (ident,),
@@ -148,7 +189,7 @@ def update_run_name(db_path: str, run_id: str, name: Optional[str]) -> bool:
     """Update a run's human-readable name. Raises ValueError if name is already in use."""
     clean_name = _normalize_name(name)
     try:
-        with _get_connection(db_path) as conn:
+        with _db_connection(db_path) as conn:
             cursor = conn.execute(
                 "UPDATE runs_index SET name = ? WHERE run_id = ?",
                 (clean_name, run_id),
@@ -160,7 +201,7 @@ def update_run_name(db_path: str, run_id: str, name: Optional[str]) -> bool:
 
 def update_run_summary(db_path: str, run_id: str, summary: Optional[str]) -> bool:
     """Update a run's short summary in runs_index."""
-    with _get_connection(db_path) as conn:
+    with _db_connection(db_path) as conn:
         cursor = conn.execute(
             "UPDATE runs_index SET summary = ? WHERE run_id = ?",
             (summary, run_id),
@@ -209,7 +250,7 @@ def search_runs(
 
     runs: List[Dict[str, Any]] = []
     try:
-        with _get_connection(db_path) as conn:
+        with _db_connection(db_path) as conn:
             cursor = conn.execute(sql, params)
             for row in cursor.fetchall():
                 runs.append(_row_to_run_dict(row))
@@ -226,7 +267,7 @@ def list_runs(db_path: str) -> List[Dict[str, Any]]:
 def get_run_by_id(db_path: str, run_id: str) -> Optional[Dict[str, Any]]:
     """Retrieve a single run record by its ID, or None if not found."""
     try:
-        with _get_connection(db_path) as conn:
+        with _db_connection(db_path) as conn:
             cursor = conn.execute(
                 "SELECT run_id, timestamp, directive, status, is_approved, data_path, name, summary "
                 "FROM runs_index WHERE run_id = ?",
@@ -242,18 +283,58 @@ def get_run_by_id(db_path: str, run_id: str) -> Optional[Dict[str, Any]]:
 
 
 def delete_run(db_path: str, run_id: str) -> bool:
-    """Delete a run from runs_index and clean up associated LangGraph checkpoint rows."""
-    with _get_connection(db_path) as conn:
+    """Delete a run from runs_index, clean up checkpoint rows, and reclaim SQLite space."""
+    deleted_any_checkpoints = False
+    with _db_connection(db_path) as conn:
         cursor = conn.execute("DELETE FROM runs_index WHERE run_id = ?", (run_id,))
         deleted = (cursor.rowcount or 0) > 0
         for table in ("checkpoints", "writes"):
             try:
-                conn.execute(f"DELETE FROM {table} WHERE thread_id = ?", (run_id,))
+                res = conn.execute(f"DELETE FROM {table} WHERE thread_id = ?", (run_id,))
+                if (res.rowcount or 0) > 0:
+                    deleted_any_checkpoints = True
             except sqlite3.OperationalError:
                 pass
+    if deleted or deleted_any_checkpoints:
+        _reclaim_sqlite_space(db_path, allow_full_vacuum=True)
         if deleted:
             logger.info("Deleted run %s from database index.", run_id)
-        return deleted
+    return deleted
+
+
+def prune_intermediate_checkpoints(db_path: str, run_id: str) -> int:
+    """
+    Prune intermediate LangGraph checkpoint/write rows for a completed run,
+    keeping only the latest checkpoint needed for state hydration.
+    """
+    if not os.path.exists(db_path):
+        return 0
+    pruned = 0
+    try:
+        with _db_connection(db_path) as conn:
+            latest = conn.execute(
+                "SELECT checkpoint_id FROM checkpoints WHERE thread_id = ? ORDER BY rowid DESC LIMIT 1",
+                (run_id,),
+            ).fetchone()
+            if not latest:
+                return 0
+            keep_id = latest[0]
+            for table in ("checkpoints", "writes"):
+                try:
+                    res = conn.execute(
+                        f"DELETE FROM {table} WHERE thread_id = ? AND checkpoint_id != ?",
+                        (run_id, keep_id),
+                    )
+                    pruned += res.rowcount or 0
+                except sqlite3.OperationalError:
+                    pass
+    except sqlite3.OperationalError:
+        return 0
+
+    if pruned > 0:
+        _reclaim_sqlite_space(db_path, allow_full_vacuum=False)
+        logger.info("Pruned %d intermediate checkpoint/write rows for run %s.", pruned, run_id)
+    return pruned
 
 
 def sync_past_runs(db_path: str, output_dir: str) -> None:
@@ -264,7 +345,7 @@ def sync_past_runs(db_path: str, output_dir: str) -> None:
     # Get set of run_ids currently indexed
     indexed_runs = set()
     try:
-        with _get_connection(db_path) as conn:
+        with _db_connection(db_path) as conn:
             cursor = conn.execute("SELECT run_id FROM runs_index")
             indexed_runs = {row[0] for row in cursor.fetchall()}
     except sqlite3.OperationalError:
@@ -324,7 +405,7 @@ def sync_past_runs(db_path: str, output_dir: str) -> None:
 def mark_interrupted_runs(db_path: str) -> int:
     """Mark any non-terminal runs in runs_index as failed on startup."""
     try:
-        with _get_connection(db_path) as conn:
+        with _db_connection(db_path) as conn:
             cursor = conn.execute(
                 "UPDATE runs_index SET status = 'failed' WHERE status NOT IN ('completed', 'failed')"
             )

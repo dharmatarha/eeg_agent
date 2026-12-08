@@ -32,7 +32,7 @@ from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import FileResponse, JSONResponse
 from pydantic import BaseModel, Field
 
-from src.graph.workflow import build_workflow
+from src.graph.workflow import build_workflow, close_default_checkpointer
 from src.tools.metadata_extractor import metadata_extractor
 from src.utils.logging_config import setup_logging
 from src.web.finalize import (
@@ -50,6 +50,7 @@ from src.web.db import (
     resolve_run_id,
     search_runs,
     delete_run as delete_run_db,
+    prune_intermediate_checkpoints,
     list_runs as list_runs_db,
     get_run_by_id,
     sync_past_runs,
@@ -69,6 +70,7 @@ class AgentProgressCallbackHandler(BaseCallbackHandler):
         self.tool_inputs = {}
         self.code_block_index = 0
         self.plot_index = 0
+        self.saw_chain_events = False
 
     def _broadcast(self, event: dict):
         if self.loop.is_running():
@@ -262,15 +264,19 @@ class AgentProgressCallbackHandler(BaseCallbackHandler):
         global active_run
         if not active_run or active_run["run_id"] != self.run_id:
             return
-        if node_name == "critic" and active_run.get("phase") != RunPhase.REVIEWING:
-            active_run["phase"] = RunPhase.REVIEWING
-            self._broadcast({
-                "type": "status",
-                "phase": RunPhase.REVIEWING.value,
-                "message": "🔍 Critic agent is reviewing the analysis and plots...",
-            })
-        elif node_name == "executor" and active_run.get("phase") != RunPhase.EXECUTING:
-            active_run["phase"] = RunPhase.EXECUTING
+        if node_name == "critic":
+            self.saw_chain_events = True
+            if active_run.get("phase") != RunPhase.REVIEWING:
+                active_run["phase"] = RunPhase.REVIEWING
+                self._broadcast({
+                    "type": "status",
+                    "phase": RunPhase.REVIEWING.value,
+                    "message": "🔍 Critic agent is reviewing the analysis and plots...",
+                })
+        elif node_name == "executor":
+            self.saw_chain_events = True
+            if active_run.get("phase") != RunPhase.EXECUTING:
+                active_run["phase"] = RunPhase.EXECUTING
 
 # ---------------------------------------------------------------------------
 # Paths
@@ -297,7 +303,10 @@ async def lifespan(app: FastAPI):
     init_db(DB_PATH)
     sync_past_runs(DB_PATH, OUTPUT_DIR)
     mark_interrupted_runs(DB_PATH)
-    yield
+    try:
+        yield
+    finally:
+        close_default_checkpointer()
 
 app = FastAPI(
     title="EEG-ADK Web Bridge",
@@ -901,7 +910,8 @@ async def run_execution_loop(run_id: str):
                 return False
 
             if node_name == "executor":
-                run["phase"] = RunPhase.EXECUTING
+                if not cb.saw_chain_events:
+                    run["phase"] = RunPhase.EXECUTING
                 update_run_status(DB_PATH, run_id, RunPhase.EXECUTING.value)
                 code_blocks = node_data.get("executed_code_blocks", [])
                 plots = node_data.get("generated_plots", [])
@@ -939,7 +949,8 @@ async def run_execution_loop(run_id: str):
                 critic_attempt += 1
                 feedback_text = node_data.get("critic_feedback", "")
                 is_approved = node_data.get("is_approved", False)
-                run["phase"] = RunPhase.REVIEWING
+                if not cb.saw_chain_events:
+                    run["phase"] = RunPhase.REVIEWING
                 update_run_status(DB_PATH, run_id, RunPhase.REVIEWING.value)
 
                 await broadcast_event(
@@ -952,7 +963,8 @@ async def run_execution_loop(run_id: str):
                 )
 
                 if not is_approved:
-                    run["phase"] = RunPhase.EXECUTING
+                    if not cb.saw_chain_events:
+                        run["phase"] = RunPhase.EXECUTING
                     await broadcast_event(
                         {
                             "type": "status",
@@ -1003,9 +1015,10 @@ async def run_execution_loop(run_id: str):
             config,
             run_id,
             run["directive"],
-            None,
+            OUTPUT_DIR,
             run.get("name"),
         )
+        await asyncio.to_thread(prune_intermediate_checkpoints, DB_PATH, run_id)
 
         if result.get("summary"):
             update_run_summary(DB_PATH, run_id, result["summary"])

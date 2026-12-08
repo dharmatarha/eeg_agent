@@ -5,11 +5,11 @@ import json
 import uuid
 from datetime import datetime
 from dotenv import load_dotenv
-from src.graph.workflow import build_workflow
+from src.graph.workflow import build_workflow, close_default_checkpointer
 from src.tools.metadata_extractor import metadata_extractor
 from src.utils.logging_config import setup_logging
 from src.utils.llm_output import parse_critic_verdict
-from src.web.db import init_db, insert_run, resolve_run_id
+from src.web.db import init_db, insert_run, prune_intermediate_checkpoints, resolve_run_id
 
 logger = logging.getLogger("eeg_agent.main")
 
@@ -264,7 +264,9 @@ def main():
         name=run_name,
         summary=result.get("summary"),
     )
-    
+    prune_intermediate_checkpoints(db_path, thread_id)
+    close_default_checkpointer()
+
     logger.info("All output artifacts saved to %s", result["output_dir"])
     print(f"Output saved to: {result['output_dir']}")
     if result["pipeline_path"]:

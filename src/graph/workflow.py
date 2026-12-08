@@ -9,9 +9,61 @@ import json
 import logging
 import os
 import sqlite3
+import threading
 from langgraph.checkpoint.sqlite import SqliteSaver
 
 logger = logging.getLogger("eeg_agent.workflow")
+
+_CHECKPOINTER_LOCK = threading.Lock()
+_DEFAULT_CHECKPOINTER_CACHE: dict[str, tuple[sqlite3.Connection, SqliteSaver]] = {}
+
+
+def get_default_checkpointer(db_path: str | None = None) -> SqliteSaver:
+    """Return a cached, thread-safe SqliteSaver and connection for `db_path`."""
+    if db_path is None:
+        project_root = os.path.abspath(os.path.join(os.path.dirname(__file__), "..", ".."))
+        logs_dir = os.path.join(project_root, "logs")
+        os.makedirs(logs_dir, exist_ok=True)
+        db_path = os.path.join(logs_dir, "checkpoints.sqlite")
+    else:
+        os.makedirs(os.path.dirname(os.path.abspath(db_path)), exist_ok=True)
+
+    norm_path = os.path.abspath(db_path)
+    with _CHECKPOINTER_LOCK:
+        cached = _DEFAULT_CHECKPOINTER_CACHE.get(norm_path)
+        if cached is not None:
+            return cached[1]
+
+        conn = sqlite3.connect(norm_path, check_same_thread=False)
+        try:
+            conn.execute("PRAGMA journal_mode=WAL")
+            conn.execute("PRAGMA auto_vacuum=INCREMENTAL")
+        except sqlite3.OperationalError:
+            pass
+        saver = SqliteSaver(conn)
+        _DEFAULT_CHECKPOINTER_CACHE[norm_path] = (conn, saver)
+        return saver
+
+
+def close_default_checkpointer(db_path: str | None = None) -> None:
+    """Close and evict cached SqliteSaver connection(s)."""
+    with _CHECKPOINTER_LOCK:
+        if db_path is not None:
+            norm_path = os.path.abspath(db_path)
+            entry = _DEFAULT_CHECKPOINTER_CACHE.pop(norm_path, None)
+            if entry is not None:
+                try:
+                    entry[0].close()
+                except Exception:
+                    pass
+            return
+
+        for conn, _ in list(_DEFAULT_CHECKPOINTER_CACHE.values()):
+            try:
+                conn.close()
+            except Exception:
+                pass
+        _DEFAULT_CHECKPOINTER_CACHE.clear()
 
 def extract_tool_trace(messages):
     rag_history = []
@@ -94,7 +146,18 @@ def planner_node(state: AgentState, config=None):
     ref_run = state.get("reference_run")
     if ref_run:
         prompt += f"REFERENCE RUN MEMORY (use for consistency/parameters if compatible):\n{json.dumps(ref_run, indent=2)}\n\n"
-        
+
+    raw_meta = (state.get("raw_metadata") or "").strip()
+    if raw_meta and raw_meta != "{}":
+        max_meta_chars = 12000
+        if len(raw_meta) > max_meta_chars:
+            raw_meta = raw_meta[:max_meta_chars] + "\n... [truncated]"
+        prompt += (
+            "PRE-EXTRACTED DATASET METADATA (already inspected before planning — avoid redundant "
+            "initial inspection calls unless deeper exploration is needed):\n"
+            f"{raw_meta}\n\n"
+        )
+
     planner_feedback = state.get("planner_feedback")
     previous_plan = state.get("analysis_plan")
     
@@ -113,7 +176,10 @@ def planner_node(state: AgentState, config=None):
     max_attempts = 3
     final_message = ""
     result = None
-    
+    last_valid = False
+    last_finish_reason = ""
+    last_plan_len = 0
+
     for attempt in range(1, max_attempts + 1):
         logger.info("Planner Node: Plan generation attempt %d/%d...", attempt, max_attempts)
         result = planner.invoke({"messages": [HumanMessage(content=prompt)]})
@@ -125,28 +191,42 @@ def planner_node(state: AgentState, config=None):
         last_msg = result["messages"][-1]
         final_message = last_msg.content
         plan_str = normalize_content(final_message)
-        
+        last_plan_len = len(plan_str.strip())
+
         # Check metadata for malformed finish reason
         metadata = getattr(last_msg, "response_metadata", {}) or {}
         finish_reason = metadata.get("finish_reason", "")
-        
+        last_finish_reason = finish_reason
+
         is_malformed = (
             finish_reason == "MALFORMED_FUNCTION_CALL" or
             plan_str.strip() == "}" or
-            len(plan_str.strip()) < 100 or
-            len(plan_str.strip()) > 25000 or
+            last_plan_len < 100 or
+            last_plan_len > 25000 or
             detect_repetition(plan_str)
         )
         
         if not is_malformed:
             logger.info("Planner Node: Plan generation completed successfully on attempt %d.", attempt)
+            last_valid = True
             break
         else:
             logger.warning(
                 "Planner Node: Attempt %d produced malformed plan (finish_reason: %s, len: %d). Plan snippet: %s",
                 attempt, finish_reason, len(plan_str), repr(plan_str[:50])
             )
-            
+
+    if not last_valid:
+        logger.error(
+            "Planner Node: Exhausted %d attempts without producing a valid analysis plan "
+            "(last finish_reason=%r, length=%d).",
+            max_attempts, last_finish_reason, last_plan_len,
+        )
+        raise RuntimeError(
+            f"Planner failed to generate a valid analysis plan after {max_attempts} attempts "
+            f"(last finish_reason={last_finish_reason!r}, length={last_plan_len})."
+        )
+
     logger.info("Planner Node: Finalizing plan...")
     rag_history = []
     if result and "messages" in result:
@@ -176,8 +256,11 @@ def executor_node(state: AgentState, config=None):
         
     result = executor.invoke({"messages": [HumanMessage(content=prompt)]})
     
-    # Extract tool traces
+    # Extract tool traces and tag blocks with current execution iteration
     rag_history, executed_code_blocks = extract_tool_trace(result["messages"])
+    iteration = state.get("retry_count", 0) + 1
+    for block in executed_code_blocks:
+        block["iteration"] = iteration
     
     logs = []
     images = []
@@ -261,7 +344,7 @@ def approval_router(state: AgentState):
     else:
         return "planner"
 
-def build_workflow(checkpointer=None):
+def build_workflow(checkpointer=None, db_path: str | None = None):
     logger.info("Building StateGraph workflow...")
     workflow = StateGraph(AgentState)
     
@@ -287,14 +370,7 @@ def build_workflow(checkpointer=None):
     })
     
     if checkpointer is None:
-        # Setup persistent SQLite checkpoints
-        project_root = os.path.abspath(os.path.join(os.path.dirname(__file__), "..", ".."))
-        logs_dir = os.path.join(project_root, "logs")
-        os.makedirs(logs_dir, exist_ok=True)
-        db_path = os.path.join(logs_dir, "checkpoints.sqlite")
-        
-        conn = sqlite3.connect(db_path, check_same_thread=False)
-        checkpointer = SqliteSaver(conn)
+        checkpointer = get_default_checkpointer(db_path=db_path)
         
     return workflow.compile(interrupt_before=["approval_gate"], checkpointer=checkpointer)
 

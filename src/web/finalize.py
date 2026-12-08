@@ -238,7 +238,13 @@ def finalize_run(
         if not block.get("error", False):
             code = block.get("code", "").strip()
             if code:
-                successful_code.append(f"# --- Code Block {idx + 1} ---\n{code}\n")
+                iteration = block.get("iteration")
+                header = (
+                    f"# --- Iteration {iteration}, Code Block {idx + 1} ---"
+                    if iteration
+                    else f"# --- Code Block {idx + 1} ---"
+                )
+                successful_code.append(f"{header}\n{code}\n")
 
     pipeline_path = None
     if successful_code:
@@ -329,7 +335,9 @@ def finalize_run(
                 status_str = (
                     "❌ Failed" if block.get("error", False) else "✅ Success"
                 )
-                f.write(f"#### Block {idx + 1} ({status_str})\n")
+                iteration = block.get("iteration")
+                iter_suffix = f" [Iteration {iteration}]" if iteration else ""
+                f.write(f"#### Block {idx + 1}{iter_suffix} ({status_str})\n")
                 f.write("```python\n")
                 f.write(block.get("code", ""))
                 f.write("\n```\n")
@@ -360,6 +368,7 @@ def finalize_run(
             "analysis_plan": state_data.get("analysis_plan", ""),
             "is_approved": state_data.get("is_approved", False),
             "error_count": state_data.get("error_count", 0),
+            "retry_count": state_data.get("retry_count", 0),
             "critic_feedback": state_data.get("critic_feedback", ""),
             "artifacts": {
                 "pipeline_script": (

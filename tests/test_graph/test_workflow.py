@@ -78,10 +78,83 @@ def test_planner_node_retry_exhausted(mock_get_planner):
     mock_agent.invoke.return_value = {"messages": [msg]}
     
     state = {"user_directive": "Clean data", "data_path": "/data/test.fif"}
-    result = planner_node(state)
+    with pytest.raises(RuntimeError, match="failed to generate a valid analysis plan"):
+        planner_node(state)
     
     assert mock_agent.invoke.call_count == 3
-    assert result == {"analysis_plan": "}", "rag_history": [], "planner_feedback": ""}
+
+
+@patch("src.graph.workflow.get_planner_agent")
+def test_planner_node_injects_raw_metadata(mock_get_planner):
+    mock_agent = MagicMock()
+    mock_get_planner.return_value = mock_agent
+
+    valid_msg = MagicMock()
+    valid_msg.content = (
+        "Valid analysis plan with comprehensive EEG preprocessing steps clearly exceeding one hundred "
+        "characters so plan validation passes cleanly."
+    )
+    valid_msg.response_metadata = {}
+    mock_agent.invoke.return_value = {"messages": [valid_msg]}
+
+    # Non-empty metadata should appear in prompt
+    planner_node({
+        "user_directive": "Run ERP",
+        "data_path": "/mnt/data/sample.fif",
+        "raw_metadata": '{"n_channels": 64, "sfreq": 500.0}',
+    })
+    prompt_with_meta = mock_agent.invoke.call_args[0][0]["messages"][0].content
+    assert "PRE-EXTRACTED DATASET METADATA" in prompt_with_meta
+    assert '"sfreq": 500.0' in prompt_with_meta
+
+    # Empty "{}" metadata should be omitted
+    planner_node({
+        "user_directive": "Run ERP",
+        "data_path": "/mnt/data/sample.fif",
+        "raw_metadata": "{}",
+    })
+    prompt_without_meta = mock_agent.invoke.call_args[0][0]["messages"][0].content
+    assert "PRE-EXTRACTED DATASET METADATA" not in prompt_without_meta
+
+
+@patch("src.graph.workflow.get_executor_agent")
+def test_executor_node_tags_code_blocks_with_iteration(mock_get_executor):
+    from langchain_core.messages import AIMessage, ToolMessage
+
+    ai_msg = MagicMock(spec=AIMessage)
+    ai_msg.type = "ai"
+    ai_msg.tool_calls = [{
+        "id": "call_iter",
+        "name": "stateful_jupyter_exec",
+        "args": {"code_string": "print('retry')"},
+    }]
+    tool_msg = MagicMock(spec=ToolMessage)
+    tool_msg.type = "tool"
+    tool_msg.name = "stateful_jupyter_exec"
+    tool_msg.tool_call_id = "call_iter"
+    tool_msg.content = '{"logs": "retry\\n", "images": [], "error": false}'
+
+    mock_agent = MagicMock()
+    mock_agent.invoke.return_value = {"messages": [ai_msg, tool_msg]}
+    mock_get_executor.return_value = mock_agent
+
+    result = executor_node({"analysis_plan": "Do it", "retry_count": 2})
+    assert len(result["executed_code_blocks"]) == 1
+    assert result["executed_code_blocks"][0]["iteration"] == 3
+
+
+def test_build_workflow_reuses_cached_checkpointer_and_closes(tmp_path):
+    from src.graph.workflow import build_workflow, close_default_checkpointer, _DEFAULT_CHECKPOINTER_CACHE
+
+    db_path = str(tmp_path / "cached_cp.sqlite")
+    try:
+        app1 = build_workflow(db_path=db_path)
+        app2 = build_workflow(db_path=db_path)
+        assert app1.checkpointer is app2.checkpointer
+        assert db_path in _DEFAULT_CHECKPOINTER_CACHE
+    finally:
+        close_default_checkpointer(db_path)
+    assert db_path not in _DEFAULT_CHECKPOINTER_CACHE
 
 @patch("src.graph.workflow.get_executor_agent")
 def test_executor_node(mock_get_executor):
@@ -309,7 +382,10 @@ def test_planner_node_with_feedback(mock_get_planner):
     mock_get_planner.return_value = mock_agent
     
     mock_message = MagicMock()
-    mock_message.content = "This is a completely revised plan that satisfies the user comments and has at least 100 characters."
+    mock_message.content = (
+        "This is a completely revised analysis plan that satisfies the user comments and cleanly exceeds "
+        "one hundred characters in length."
+    )
     mock_agent.invoke.return_value = {"messages": [mock_message]}
     
     state = {

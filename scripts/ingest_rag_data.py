@@ -151,9 +151,9 @@ def ingest_scientific_papers(articles_dir, db_dir, embeddings, llm, force=False)
             result = converter.convert(pdf_path)
             doc = result.document
 
-            chunk_size = int(config.get_val("ingestion.articles.chunk_size"))
-            # HybridChunker automatically chunks at paragraph/section level
-            chunker = HybridChunker(max_tokens=chunk_size)
+            docling_max_tokens = int(config.get_val("ingestion.articles.docling_max_tokens") or 512)
+            # HybridChunker splits by tokenizer tokens rather than raw character length
+            chunker = HybridChunker(max_tokens=docling_max_tokens)
             doc_chunks = list(chunker.chunk(doc))
 
             logger.info("Docling parsed and generated %d chunks.", len(doc_chunks))
@@ -325,9 +325,9 @@ def ingest_books(books_dir, db_dir, embeddings, force=False):
             result = converter.convert(pdf_path)
             doc = result.document
 
-            chunk_size = int(config.get_val("ingestion.books.chunk_size"))
-            # HybridChunker automatically chunks at paragraph/section level, fitting max_tokens limit.
-            chunker = HybridChunker(max_tokens=chunk_size)
+            docling_max_tokens = int(config.get_val("ingestion.books.docling_max_tokens") or 512)
+            # HybridChunker splits by tokenizer tokens rather than raw character length
+            chunker = HybridChunker(max_tokens=docling_max_tokens)
             doc_chunks = list(chunker.chunk(doc))
 
             logger.info("Docling parsed and generated %d chunks.", len(doc_chunks))

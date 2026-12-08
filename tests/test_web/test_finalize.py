@@ -333,3 +333,27 @@ class TestFinalizeRun:
         plain_primary, plain_audit = split_report_sections("# Plain Report\nJust text.")
         assert plain_primary == "# Plain Report\nJust text."
         assert plain_audit == ""
+
+    def test_persists_iteration_tags_and_retry_count(self, mock_app_and_state, tmp_path):
+        """finalize_run records retry_count in run_memory and iteration labels in script/report."""
+        app, state = mock_app_and_state
+        state["retry_count"] = 1
+        state["executed_code_blocks"][0]["iteration"] = 1
+        state["executed_code_blocks"][1]["iteration"] = 2
+        config = {"configurable": {"thread_id": "test_run_012"}}
+
+        result = finalize_run(
+            app, config, "test_run_012", "Retry trace", output_base_dir=str(tmp_path)
+        )
+        with open(result["pipeline_path"], "r") as f:
+            pipeline_txt = f.read()
+        with open(result["report_path"], "r") as f:
+            report_txt = f.read()
+        with open(result["memory_path"], "r") as f:
+            memory = json.load(f)
+
+        assert "# --- Iteration 1, Code Block 1 ---" in pipeline_txt
+        assert "# --- Iteration 2, Code Block 2 ---" in pipeline_txt
+        assert "#### Block 1 [Iteration 1]" in report_txt
+        assert "#### Block 2 [Iteration 2]" in report_txt
+        assert memory["retry_count"] == 1

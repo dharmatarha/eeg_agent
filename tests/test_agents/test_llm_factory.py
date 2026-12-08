@@ -119,3 +119,20 @@ def test_get_llm_missing_cloud_api_key_raises(monkeypatch):
     monkeypatch.delenv("OPENROUTER_API_KEY", raising=False)
     with pytest.raises(ValueError, match="OPENROUTER_API_KEY"):
         get_llm()
+
+
+def test_importing_llm_factory_does_not_eagerly_import_torch():
+    import subprocess
+    import sys
+
+    proc = subprocess.run(
+        [
+            sys.executable,
+            "-c",
+            "import sys; import src.agents.llm_factory; assert 'torch' not in sys.modules",
+        ],
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    assert proc.returncode == 0, f"torch imported eagerly: {proc.stderr}"
