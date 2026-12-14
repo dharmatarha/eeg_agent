@@ -1254,14 +1254,14 @@ async def create_run(req: CreateRunRequest):
 @app.patch("/api/runs/{run_id}")
 async def rename_run(run_id: str, req: UpdateRunRequest):
     """Assign or update a human-readable name for a run."""
-    resolved_id = resolve_run_id(DB_PATH, run_id) or run_id
-    run_record = get_run_by_id(DB_PATH, resolved_id)
+    resolved_id = await asyncio.to_thread(resolve_run_id, DB_PATH, run_id) or run_id
+    run_record = await asyncio.to_thread(get_run_by_id, DB_PATH, resolved_id)
     if not run_record and not (active_run and active_run["run_id"] == resolved_id):
         raise HTTPException(status_code=404, detail=f"Run '{run_id}' not found.")
 
     clean_name = req.name.strip() if isinstance(req.name, str) and req.name.strip() else None
     try:
-        updated = update_run_name(DB_PATH, resolved_id, clean_name)
+        updated = await asyncio.to_thread(update_run_name, DB_PATH, resolved_id, clean_name)
     except ValueError as e:
         raise HTTPException(status_code=409, detail=str(e))
 
@@ -1271,46 +1271,21 @@ async def rename_run(run_id: str, req: UpdateRunRequest):
     if active_run and active_run["run_id"] == resolved_id:
         active_run["name"] = clean_name
 
-    _update_run_memory_fields(resolved_id, {"name": clean_name})
+    await asyncio.to_thread(_update_run_memory_fields, resolved_id, {"name": clean_name})
     return JSONResponse(content={"run_id": resolved_id, "name": clean_name})
 
 
-@app.get("/api/runs/{run_id}/state")
-async def get_run_state(run_id: str):
-    """Get the current state of a run (for reconnection after page refresh)."""
-    resolved_id = resolve_run_id(DB_PATH, run_id) or run_id
-
-    # Check active run first
-    if active_run and active_run["run_id"] == resolved_id:
-        result = {
-            "run_id": resolved_id,
-            "name": active_run.get("name"),
-            "summary": None,
-            "phase": active_run["phase"],
-        }
-        if active_run["graph_app"] and active_run["graph_config"]:
-            try:
-                state = active_run["graph_app"].get_state(active_run["graph_config"])
-                result["state"] = {
-                    k: v
-                    for k, v in state.values.items()
-                    if k not in ("reference_run",)  # Skip large fields
-                }
-            except Exception:
-                pass
-        return JSONResponse(content=result)
-
-    run_dir = _resolve_safe_run_dir(resolved_id)
+def _hydrate_non_active_run_state(resolved_id: str, run_dir: str) -> Optional[dict]:
+    """Hydrate state payload for a completed or failed run synchronously (run in worker thread)."""
     run_record = get_run_by_id(DB_PATH, resolved_id)
 
-    # Check completed runs
     memory_path = os.path.join(run_dir, "run_memory.json")
     if os.path.exists(memory_path):
         import base64
+
         with open(memory_path, "r", encoding="utf-8") as f:
             memory = json.load(f)
 
-        # Hydrate state from checkpointer
         state_values = {}
         try:
             graph_app = build_workflow(db_path=DB_PATH)
@@ -1325,7 +1300,6 @@ async def get_run_state(run_id: str):
         except Exception as e:
             logger.error("Failed to retrieve completed run state from DB for run %s: %s", resolved_id, e)
 
-        # Fallback: reconstruct state from memory and files on disk if checkpointer is empty/fails
         if not state_values:
             plots = []
             artifacts = memory.get("artifacts", {})
@@ -1394,18 +1368,15 @@ async def get_run_state(run_id: str):
                 critic_feedback=memory.get("critic_feedback", ""),
             )
 
-        return JSONResponse(
-            content={
-                "run_id": resolved_id,
-                "name": run_name,
-                "summary": run_summary,
-                "phase": RunPhase.COMPLETED,
-                "memory": memory,
-                "state": state_values
-            }
-        )
+        return {
+            "run_id": resolved_id,
+            "name": run_name,
+            "summary": run_summary,
+            "phase": RunPhase.COMPLETED,
+            "memory": memory,
+            "state": state_values,
+        }
 
-    # Check the SQLite runs_index for failed / rejected / cancelled / interrupted runs
     if run_record:
         state_values: dict[str, Any] = {}
         try:
@@ -1457,7 +1428,7 @@ async def get_run_state(run_id: str):
             plot_count=len(state_values.get("generated_plots", [])),
             critic_feedback=state_values.get("critic_feedback", ""),
         )
-        return JSONResponse(content={
+        return {
             "run_id": resolved_id,
             "name": run_record.get("name"),
             "summary": run_summary,
@@ -1468,7 +1439,42 @@ async def get_run_state(run_id: str):
             "cancelled": cancelled,
             "failure_reason": failure_reason,
             "error": error_msg,
-        })
+        }
+
+    return None
+
+
+@app.get("/api/runs/{run_id}/state")
+async def get_run_state(run_id: str):
+    """Get the current state of a run (for reconnection after page refresh)."""
+    resolved_id = await asyncio.to_thread(resolve_run_id, DB_PATH, run_id) or run_id
+
+    # Check active run first
+    if active_run and active_run["run_id"] == resolved_id:
+        result = {
+            "run_id": resolved_id,
+            "name": active_run.get("name"),
+            "summary": None,
+            "phase": active_run["phase"],
+        }
+        if active_run["graph_app"] and active_run["graph_config"]:
+            try:
+                state = await asyncio.to_thread(
+                    active_run["graph_app"].get_state, active_run["graph_config"]
+                )
+                result["state"] = {
+                    k: v
+                    for k, v in state.values.items()
+                    if k not in ("reference_run",)  # Skip large fields
+                }
+            except Exception:
+                pass
+        return JSONResponse(content=result)
+
+    run_dir = _resolve_safe_run_dir(resolved_id)
+    payload = await asyncio.to_thread(_hydrate_non_active_run_state, resolved_id, run_dir)
+    if payload is not None:
+        return JSONResponse(content=payload)
 
     raise HTTPException(status_code=404, detail=f"Run '{run_id}' not found.")
 
@@ -1518,26 +1524,32 @@ async def regenerate_run_summary(run_id: str):
     return JSONResponse(content={"run_id": resolved_id, "summary": summary})
 
 
-@app.get("/api/runs/{run_id}/report")
-async def get_run_report(run_id: str):
-    """Return the final_report.md content split into primary report and audit details."""
-    resolved_id = resolve_run_id(DB_PATH, run_id) or run_id
-    run_dir = _resolve_safe_run_dir(resolved_id)
+def _read_report_sync(resolved_id: str, run_dir: str) -> Optional[dict]:
+    """Read and split final_report.md on a worker thread."""
     report_path = os.path.join(run_dir, "final_report.md")
     if not os.path.exists(report_path):
-        raise HTTPException(status_code=404, detail="Report not found.")
+        return None
     with open(report_path, "r", encoding="utf-8") as f:
         content = f.read()
     run_record = get_run_by_id(DB_PATH, resolved_id)
     summary = run_record.get("summary") if run_record else None
     primary_report, audit_details = split_report_sections(content, summary=summary)
-    return JSONResponse(
-        content={
-            "report": content,
-            "primary_report": primary_report,
-            "audit_details": audit_details,
-        }
-    )
+    return {
+        "report": content,
+        "primary_report": primary_report,
+        "audit_details": audit_details,
+    }
+
+
+@app.get("/api/runs/{run_id}/report")
+async def get_run_report(run_id: str):
+    """Return the final_report.md content split into primary report and audit details."""
+    resolved_id = await asyncio.to_thread(resolve_run_id, DB_PATH, run_id) or run_id
+    run_dir = _resolve_safe_run_dir(resolved_id)
+    payload = await asyncio.to_thread(_read_report_sync, resolved_id, run_dir)
+    if payload is None:
+        raise HTTPException(status_code=404, detail="Report not found.")
+    return JSONResponse(content=payload)
 
 
 ALLOWED_PLOT_MEDIA_TYPES = {

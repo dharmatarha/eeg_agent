@@ -150,3 +150,51 @@ def test_ingest_main_skips_llm_for_books_and_api(monkeypatch, tmp_path):
 
     mock_llm.assert_not_called()
     mock_api.assert_called_once()
+
+
+def test_generate_summary_strips_reasoning_tags():
+    from scripts.ingest_rag_data import generate_summary
+
+    mock_msg = MagicMock()
+    mock_msg.content = "<think>internal deliberation</think>\nConcise ERP methods summary."
+    mock_llm = MagicMock(return_value=mock_msg)
+
+    summary = generate_summary("Paper methods text", mock_llm)
+    assert summary == "Concise ERP methods summary."
+
+
+@patch("os.path.exists", return_value=True)
+@patch("os.listdir", return_value=["UPPER_PAPER.PDF"])
+@patch("scripts.ingest_rag_data.Chroma")
+@patch("scripts.ingest_rag_data.generate_summary", return_value="Summary")
+@patch("scripts.ingest_rag_data.config")
+@patch("scripts.ingest_rag_data.load_pdf_fallback")
+def test_ingest_force_handles_uppercase_pdf_and_deletes_stale_chunks(
+    mock_pdf_fallback, mock_config, mock_summary, mock_chroma, mock_listdir, mock_exists
+):
+    from langchain_core.documents import Document
+
+    mock_config.get_val.return_value = "1000"
+    mock_pdf_fallback.return_value = [
+        Document(page_content="Short updated paper.", metadata={"source": "/data/articles/UPPER_PAPER.PDF"})
+    ]
+    mock_vector_store = MagicMock()
+    mock_vector_store.get.return_value = {
+        "ids": ["UPPER_PAPER.PDF_chunk_0", "UPPER_PAPER.PDF_chunk_1"]
+    }
+    mock_chroma.return_value = mock_vector_store
+
+    with patch.dict(sys.modules, {"docling": None, "docling.document_converter": None}):
+        ingest_scientific_papers(
+            articles_dir="/data/articles",
+            db_dir="/data/chroma",
+            embeddings=MagicMock(),
+            llm=MagicMock(),
+            force=True,
+        )
+
+    mock_vector_store.get.assert_called_once_with(where={"source": "/data/articles/UPPER_PAPER.PDF"})
+    mock_vector_store.delete.assert_called_once_with(
+        ids=["UPPER_PAPER.PDF_chunk_0", "UPPER_PAPER.PDF_chunk_1"]
+    )
+    mock_vector_store.add_documents.assert_called_once()

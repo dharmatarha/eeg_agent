@@ -122,3 +122,12 @@ Kernel Lifecycle, Streaming, SQLite & UI Resilience
 - [x] (5) Non-root `appuser` + 25s Uvicorn WS keepalives in `docker/Dockerfile.backend`, `:ro` `config.json` mount, and `KG_AUTH_TOKEN` / `SANDBOX_PROBE_ON_PLAN` / `CHROMA_DATA_DIR` wiring in `docker/docker-compose.yml`.
 - [x] (6) Handle `run_not_active` / WS close `1008` via terminal state rehydration in `ui/src/providers/eeg-runtime.tsx` (`ui/src/lib/types.ts`).
 - [x] (7) Require explicit approval evidence before rendering `✅ Approved` in `ui/src/components/plan-review-card.tsx`.
+
+---
+
+# Third-Pass Review Fixes (2026-12-14)
+- [x] (1) Reset/cancel stale fetches across `runId` changes in `ui/src/components/report-viewer.tsx` (paired with `key={effectiveRunId}` in `ui/src/app/run/[runId]/page.tsx`).
+- [x] (2) Auto-refresh sidebar `RunHistory` across phase transitions, remove redundant HTTP cancel call, and align `RunSummaryCard` successful `codeCount` in `ui/src/app/run/[runId]/page.tsx`.
+- [x] (3) Prevent double `data:image/...` prefixing and add `Escape` lightbox dismissal in `ui/src/components/plot-gallery.tsx`.
+- [x] (4) Strip `<think>`/`<reasoning>` in `generate_summary()`, support case-insensitive sorted `.pdf` matching, and prune stale chunks before `--force` re-ingestion in `scripts/ingest_rag_data.py`.
+- [x] (5) Case-insensitive file/drop checks + stale-search guard in `ui/src/components/data-intake-form.tsx`, and offload blocking disk/SQLite reads in `rename_run`, `get_run_state`, and `get_run_report` to `asyncio.to_thread()` in `src/web/server.py`.

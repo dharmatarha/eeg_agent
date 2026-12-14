@@ -34,6 +34,7 @@ except ModuleNotFoundError:
     from langchain_classic.retrievers import ParentDocumentRetriever
 from langchain_core.prompts import PromptTemplate
 from src.agents.llm_factory import get_llm, get_embeddings
+from src.utils.llm_output import normalize_llm_text
 from src.utils.logging_config import setup_logging
 from src import config
 
@@ -52,6 +53,17 @@ def load_pdf_fallback(pdf_path: str) -> list[Document]:
             )
         )
     return docs
+
+
+def _delete_stale_pdf_chunks(vector_store, pdf_path: str, file_basename: str) -> None:
+    """Remove previously indexed chunks for `pdf_path` before force re-ingestion."""
+    try:
+        existing = vector_store.get(where={"source": pdf_path})
+        stale_ids = existing.get("ids") or []
+        if stale_ids:
+            vector_store.delete(ids=stale_ids)
+    except Exception as e:
+        logger.debug("Skipping stale chunk cleanup for %s: %s", file_basename, e)
 
 
 def _load_text_docs(base_dir: str, suffixes: tuple[str, ...]) -> list[Document]:
@@ -88,14 +100,17 @@ def generate_summary(doc_text: str, llm) -> str:
     if isinstance(content, list):
         extracted = []
         for part in content:
-            if isinstance(part, dict) and "text" in part:
-                extracted.append(part["text"])
+            if isinstance(part, dict):
+                if str(part.get("type", "")).lower() in {"thinking", "reasoning", "thought"}:
+                    continue
+                if "text" in part:
+                    extracted.append(str(part["text"]))
             elif isinstance(part, str):
                 extracted.append(part)
             elif hasattr(part, "text"):
-                extracted.append(part.text)
-        return "".join(extracted)
-    return str(content)
+                extracted.append(str(part.text))
+        return normalize_llm_text("".join(extracted))
+    return normalize_llm_text(content)
 
 
 def ingest_scientific_papers(articles_dir, db_dir, embeddings, llm, force=False):
@@ -118,7 +133,11 @@ def ingest_scientific_papers(articles_dir, db_dir, embeddings, llm, force=False)
         logger.warning("Articles directory '%s' does not exist.", articles_dir)
         return
         
-    pdf_files = [os.path.join(articles_dir, f) for f in os.listdir(articles_dir) if f.endswith('.pdf')]
+    pdf_files = sorted(
+        os.path.join(articles_dir, f)
+        for f in os.listdir(articles_dir)
+        if f.lower().endswith(".pdf")
+    )
     
     if not pdf_files:
         logger.info("No PDF files found in articles/.")
@@ -143,7 +162,7 @@ def ingest_scientific_papers(articles_dir, db_dir, embeddings, llm, force=False)
         logger.info("Ingesting %s with Layout-Aware Chunking...", file_basename)
         
         chunks = []
-        article_title = file_basename.replace(".pdf", "").replace("_", " ")
+        article_title = os.path.splitext(file_basename)[0].replace("_", " ")
         
         # Try layout-aware chunking using Docling
         try:
@@ -243,6 +262,8 @@ def ingest_scientific_papers(articles_dir, db_dir, embeddings, llm, force=False)
             
         # Assign deterministic IDs to prevent duplicates
         ids = [f"{file_basename}_chunk_{i}" for i in range(len(chunks))]
+        if force:
+            _delete_stale_pdf_chunks(vector_store, pdf_path, file_basename)
         
         # Batch and add to vectorstore with retry logic to avoid rate limits
         batch_size = 200
@@ -291,7 +312,11 @@ def ingest_books(books_dir, db_dir, embeddings, force=False):
         logger.warning("Books directory '%s' does not exist.", books_dir)
         return
         
-    pdf_files = [os.path.join(books_dir, f) for f in os.listdir(books_dir) if f.endswith('.pdf')]
+    pdf_files = sorted(
+        os.path.join(books_dir, f)
+        for f in os.listdir(books_dir)
+        if f.lower().endswith(".pdf")
+    )
     
     if not pdf_files:
         logger.info("No book PDF files found in books/.")
@@ -316,7 +341,7 @@ def ingest_books(books_dir, db_dir, embeddings, force=False):
         logger.info("Ingesting book %s...", file_basename)
         
         chunks = []
-        book_title = file_basename.replace(".pdf", "").replace("_", " ")
+        book_title = os.path.splitext(file_basename)[0].replace("_", " ")
         global_summary = f"Reference textbook: {book_title}"
         
         # Try layout-aware chunking using Docling
@@ -406,6 +431,8 @@ def ingest_books(books_dir, db_dir, embeddings, force=False):
 
         # Assign deterministic IDs to prevent duplicates
         ids = [f"{file_basename}_chunk_{i}" for i in range(len(chunks))]
+        if force:
+            _delete_stale_pdf_chunks(vector_store, pdf_path, file_basename)
         
         # Batch and add to vectorstore with retry logic to avoid rate limits
         batch_size = 200

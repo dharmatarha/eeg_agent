@@ -4,7 +4,7 @@
  * PlotGallery — EEG plot viewer with click-to-expand fullscreen lightbox.
  */
 
-import { useState } from "react";
+import { useEffect, useState } from "react";
 
 interface PlotGalleryProps {
   base64: string;
@@ -13,7 +13,21 @@ interface PlotGalleryProps {
 
 export function PlotGallery({ base64, index }: PlotGalleryProps) {
   const [fullscreen, setFullscreen] = useState(false);
-  const src = `data:image/png;base64,${base64}`;
+  const trimmed = base64.trim();
+  const src = /^data:image\/[^;]+;base64,/i.test(trimmed)
+    ? trimmed
+    : `data:image/png;base64,${trimmed}`;
+
+  useEffect(() => {
+    if (!fullscreen) return;
+    const handleKeyDown = (e: KeyboardEvent) => {
+      if (e.key === "Escape") {
+        setFullscreen(false);
+      }
+    };
+    window.addEventListener("keydown", handleKeyDown);
+    return () => window.removeEventListener("keydown", handleKeyDown);
+  }, [fullscreen]);
 
   return (
     <>

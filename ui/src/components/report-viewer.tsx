@@ -24,10 +24,25 @@ export function ReportViewer({ runId }: ReportViewerProps) {
   const [auditExpanded, setAuditExpanded] = useState(false);
 
   useEffect(() => {
+    let cancelled = false;
     getRunReport(runId)
-      .then(setReportData)
-      .catch((e) => setError(e instanceof Error ? e.message : String(e)))
-      .finally(() => setLoading(false));
+      .then((data) => {
+        if (cancelled) return;
+        setError(null);
+        setReportData(data);
+      })
+      .catch((e) => {
+        if (cancelled) return;
+        setError(e instanceof Error ? e.message : String(e));
+      })
+      .finally(() => {
+        if (!cancelled) {
+          setLoading(false);
+        }
+      });
+    return () => {
+      cancelled = true;
+    };
   }, [runId]);
 
   const markdownComponents = useMemo<Components>(

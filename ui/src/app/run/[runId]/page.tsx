@@ -15,7 +15,7 @@ import { EegThread } from "@/components/eeg-thread";
 import { RunHistory } from "@/components/run-history";
 import { ReportViewer } from "@/components/report-viewer";
 import { RunSummaryCard } from "@/components/run-summary-card";
-import { cancelRun, deleteRun, getAuthConfig, renameRun } from "@/lib/api";
+import { deleteRun, getAuthConfig, renameRun } from "@/lib/api";
 import { CodeTrace } from "@/components/code-trace";
 import { PlotGallery } from "@/components/plot-gallery";
 import {
@@ -104,9 +104,12 @@ function SessionContent() {
       .catch(() => {});
   }, []);
 
-  // Auto-switch tabs based on phase transitions (summary is shown first for completed/non-plan-rejected runs)
+  // Auto-switch tabs and refresh sidebar based on phase transitions
   /* eslint-disable react-hooks/set-state-in-effect */
   useEffect(() => {
+    if (phase) {
+      setSidebarRefreshKey((k) => k + 1);
+    }
     if (phase === "completed" || (phase === "failed" && !planRejected)) {
       setActiveTab("summary");
     } else if (phase === "failed" && planRejected) {
@@ -121,14 +124,9 @@ function SessionContent() {
   }, [phase, planRejected]);
   /* eslint-enable react-hooks/set-state-in-effect */
 
-  const handleCancel = useCallback(async () => {
+  const handleCancel = useCallback(() => {
     cancel();
-    try {
-      await cancelRun(effectiveRunId);
-    } catch {
-      // best-effort
-    }
-  }, [cancel, effectiveRunId]);
+  }, [cancel]);
 
   const handleSaveName = async () => {
     setNameError(null);
@@ -425,7 +423,7 @@ function SessionContent() {
                 directive={firstDirective}
                 isApproved={runApproved}
                 timestamp={runTimestamp}
-                codeCount={codeBlocks.length}
+                codeCount={codeBlocks.filter((b) => !b.metadata?.error).length}
                 plotCount={plots.length}
                 onSummaryUpdated={(newSummary) => setRunSummary(newSummary)}
                 onSelectTab={setActiveTab}
@@ -501,7 +499,7 @@ function SessionContent() {
 
           {activeTab === "report" && (
             <div className="h-full overflow-y-auto p-6 max-w-4xl mx-auto">
-              <ReportViewer runId={effectiveRunId} />
+              <ReportViewer key={effectiveRunId} runId={effectiveRunId} />
             </div>
           )}
         </div>

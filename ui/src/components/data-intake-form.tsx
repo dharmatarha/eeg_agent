@@ -35,13 +35,14 @@ function FileNode({
   const isDir = node.type === "directory";
   const isSelected = selectedPath === node.path;
 
+  const lowerName = node.name.toLowerCase();
   const icon = isDir
     ? expanded
       ? "📂"
       : "📁"
-    : node.name.endsWith(".fif")
+    : lowerName.endsWith(".fif")
       ? "🧠"
-      : node.name.endsWith(".set")
+      : lowerName.endsWith(".set")
         ? "📊"
         : "📄";
 
@@ -148,12 +149,20 @@ export function DataIntakeForm() {
     if (!trimmed) {
       return;
     }
+    let cancelled = false;
     const timer = setTimeout(() => {
       listRuns({ q: trimmed, status: "completed" })
-        .then(setSearchResults)
+        .then((res) => {
+          if (!cancelled) {
+            setSearchResults(res);
+          }
+        })
         .catch(() => {});
     }, 200);
-    return () => clearTimeout(timer);
+    return () => {
+      cancelled = true;
+      clearTimeout(timer);
+    };
   }, [refQuery]);
 
   const displayedRefRuns = refQuery.trim() ? (searchResults ?? runs) : runs;
@@ -162,7 +171,8 @@ export function DataIntakeForm() {
   const handleDrop = useCallback((e: React.DragEvent) => {
     e.preventDefault();
     const file = e.dataTransfer.files[0];
-    if (file && (file.name.endsWith(".txt") || file.name.endsWith(".md"))) {
+    const lowerFile = file?.name.toLowerCase() ?? "";
+    if (file && (lowerFile.endsWith(".txt") || lowerFile.endsWith(".md"))) {
       const reader = new FileReader();
       reader.onload = () => {
         setDirective(reader.result as string);
