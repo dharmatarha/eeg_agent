@@ -1203,6 +1203,50 @@ class TestBackgroundExecution:
         monkeypatch.setenv("CORS_ORIGINS", " http://192.168.1.50:3000 , https://eeg.example.com ")
         assert _get_cors_origins() == ["http://192.168.1.50:3000", "https://eeg.example.com"]
 
+    def test_rest_hitl_endpoint_and_ws_last_seq_resume(self, client):
+        """POST /hitl submits decisions reliably and WS ?last_seq skips seen events."""
+        import src.web.server as server
+        from src.web.server import RunPhase
+
+        run_id = "run_hitl_rest_1"
+        hitl_ev = asyncio.Event()
+        with patch(
+            "src.web.server.active_run",
+            {
+                "run_id": run_id,
+                "phase": RunPhase.AWAITING_HITL,
+                "task": MagicMock(),
+                "event_log": [
+                    {"type": "status", "phase": "planner", "message": "old", "seq": 1},
+                    {"type": "hitl_required", "plan": "Plan v1", "seq": 2},
+                ],
+                "event_seq": 2,
+                "websockets": set(),
+                "hitl_event": hitl_ev,
+                "hitl_decision": None,
+            },
+        ):
+            # Reconnecting with last_seq=1 skips seq=1 and replays only seq=2
+            with client.websocket_connect(f"/api/runs/{run_id}/stream?last_seq=1") as ws:
+                ev = ws.receive_json()
+                assert ev["seq"] == 2
+                assert ev["type"] == "hitl_required"
+
+                resp = client.post(
+                    f"/api/runs/{run_id}/hitl",
+                    json={"decision": "approve", "feedback": "Add ICA"},
+                )
+                assert resp.status_code == 200
+                assert resp.json()["decision"] == "approve"
+                assert hitl_ev.is_set()
+                assert server.active_run["hitl_decision"]["feedback"] == "Add ICA"
+
+                ws.send_json({"type": "cancel"})
+                cancelled = ws.receive_json()
+                assert cancelled["type"] == "cancelled"
+
+        assert client.post(f"/api/runs/{run_id}/hitl", json={"decision": "approve"}).status_code == 404
+
 
 
 class TestAgentProgressCallbackHandler:

@@ -351,3 +351,41 @@ def test_prune_intermediate_checkpoints_keeps_only_latest(temp_db_path):
     assert remaining_a == [("cp_3",)]
     assert remaining_writes_a == [("cp_3",)]
     assert remaining_b == [("cp_other",)]
+
+
+def test_busy_timeout_and_prune_all_stale_checkpoints(temp_db_path):
+    """Verify busy_timeout PRAGMA and bulk pruning of orphaned/completed checkpoints."""
+    from src.web.db import _get_connection, prune_all_stale_checkpoints
+
+    init_db(temp_db_path)
+    conn = _get_connection(temp_db_path)
+    try:
+        assert conn.execute("PRAGMA busy_timeout").fetchone()[0] >= 5000
+        conn.execute("CREATE TABLE checkpoints (thread_id TEXT, checkpoint_id TEXT, data TEXT)")
+        conn.execute("CREATE TABLE writes (thread_id TEXT, checkpoint_id TEXT, data TEXT)")
+        # Orphaned historical run (not in runs_index)
+        conn.execute("INSERT INTO checkpoints VALUES ('orphan_run', 'cp_1', 'old')")
+        conn.execute("INSERT INTO writes VALUES ('orphan_run', 'cp_1', 'old_w')")
+        # Completed run with 2 checkpoints
+        conn.execute("INSERT INTO checkpoints VALUES ('done_run', 'cp_1', 'c1')")
+        conn.execute("INSERT INTO checkpoints VALUES ('done_run', 'cp_2', 'c2')")
+        # Active run with 2 checkpoints (must be untouched)
+        conn.execute("INSERT INTO checkpoints VALUES ('active_run', 'cp_1', 'a1')")
+        conn.execute("INSERT INTO checkpoints VALUES ('active_run', 'cp_2', 'a2')")
+        conn.commit()
+    finally:
+        conn.close()
+
+    insert_run(temp_db_path, "done_run", "2026-12-14T10:00:00", "Done", "completed", True, "/mnt/data/a.fif")
+    insert_run(temp_db_path, "active_run", "2026-12-14T10:05:00", "Active", "executor", None, "/mnt/data/b.fif")
+
+    deleted = prune_all_stale_checkpoints(temp_db_path)
+    assert deleted == 3
+
+    conn = _get_connection(temp_db_path)
+    try:
+        assert conn.execute("SELECT thread_id FROM checkpoints WHERE thread_id = 'orphan_run'").fetchall() == []
+        assert conn.execute("SELECT checkpoint_id FROM checkpoints WHERE thread_id = 'done_run'").fetchall() == [("cp_2",)]
+        assert len(conn.execute("SELECT checkpoint_id FROM checkpoints WHERE thread_id = 'active_run'").fetchall()) == 2
+    finally:
+        conn.close()

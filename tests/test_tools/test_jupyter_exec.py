@@ -372,3 +372,38 @@ def test_stateful_jupyter_exec_closes_ws_on_send_error(mock_create_connection, m
     assert jupyter_exec_mod.kernel_id is None
 
 
+@patch("urllib.request.urlopen")
+def test_interrupt_delete_and_reset_run_kernel(mock_urlopen):
+    resp = MagicMock()
+    resp.__enter__.return_value = resp
+    mock_urlopen.return_value = resp
+
+    jupyter_exec_mod.kernel_id = "k-run-1"
+    assert jupyter_exec_mod.interrupt_kernel() is True
+    assert mock_urlopen.call_args.args[0].full_url.endswith("/api/kernels/k-run-1/interrupt")
+    assert mock_urlopen.call_args.args[0].get_method() == "POST"
+
+    jupyter_exec_mod.reset_run_kernel()
+    assert mock_urlopen.call_args.args[0].full_url.endswith("/api/kernels/k-run-1")
+    assert mock_urlopen.call_args.args[0].get_method() == "DELETE"
+    assert jupyter_exec_mod.kernel_id is None
+
+
+@patch("src.tools.jupyter_exec.interrupt_kernel")
+@patch("src.tools.jupyter_exec.get_or_create_kernel")
+@patch("websocket.create_connection")
+@patch("src.config.get_val")
+def test_stateful_jupyter_exec_interrupts_kernel_on_timeout(
+    mock_get_config, mock_create_connection, mock_get_kernel, mock_interrupt
+):
+    mock_get_kernel.return_value = "timeout-kernel"
+    mock_get_config.side_effect = lambda key, default=None: 0.01 if key == "sandbox.timeout" else default
+    mock_ws = MagicMock()
+    mock_ws.recv.side_effect = websocket.WebSocketTimeoutException("Timeout")
+    mock_create_connection.return_value = mock_ws
+
+    res = json.loads(stateful_jupyter_exec.invoke("while True: pass"))
+    assert res["error"] is True
+    mock_interrupt.assert_called_once_with("timeout-kernel")
+
+

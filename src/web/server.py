@@ -20,10 +20,11 @@ import logging
 import os
 import shutil
 import sys
+import threading
 import uuid
 from datetime import datetime
 from enum import Enum
-from typing import Any, Optional
+from typing import Any, Literal, Optional
 from contextlib import asynccontextmanager
 
 from dotenv import load_dotenv
@@ -346,6 +347,37 @@ EEG_EXTENSIONS = {".fif", ".set", ".edf", ".bdf", ".vhdr"}
 # ---------------------------------------------------------------------------
 
 active_run: Optional[dict] = None  # Holds run metadata while a graph is executing
+_active_run_lock = asyncio.Lock()
+
+
+def _prepare_run_kernel() -> None:
+    """Reset any cached Jupyter kernel before Phase 3 so runs do not share RAM state."""
+    from src import config as app_config
+
+    if app_config.is_testing:
+        return
+    try:
+        from src.tools.jupyter_exec import reset_run_kernel
+
+        reset_run_kernel()
+    except Exception as e:
+        logger.debug("Skipping sandbox kernel reset: %s", e)
+
+
+def _cleanup_sandbox_kernel(interrupt: bool = False) -> None:
+    """Best-effort interrupt and deletion of the active Jupyter kernel."""
+    from src import config as app_config
+
+    if app_config.is_testing:
+        return
+    try:
+        from src.tools.jupyter_exec import delete_kernel, interrupt_kernel
+
+        if interrupt:
+            interrupt_kernel()
+        delete_kernel()
+    except Exception as e:
+        logger.debug("Skipping sandbox kernel cleanup: %s", e)
 
 
 class RunPhase(str, Enum):
@@ -388,6 +420,11 @@ class CreateRunResponse(BaseModel):
 
 class UpdateRunRequest(BaseModel):
     name: Optional[str] = Field(None, description="New name for the run (or empty/null to clear)")
+
+
+class HitlDecisionRequest(BaseModel):
+    decision: Literal["approve", "reject"]
+    feedback: Optional[str] = None
 
 
 class RunSummary(BaseModel):
@@ -661,6 +698,9 @@ async def _cancel_active_run(run_id: str, reason: str = "Run cancelled by user."
     run = active_run
     run["phase"] = RunPhase.FAILED
     run["cancelled"] = True
+    cancel_ev = run.get("cancel_event")
+    if cancel_ev is not None:
+        cancel_ev.set()
     await _broadcast_to_run(
         run,
         {"type": "cancelled", "thread_id": resolved_id, "message": reason},
@@ -670,6 +710,10 @@ async def _cancel_active_run(run_id: str, reason: str = "Run cancelled by user."
         run["task"].cancel()
     active_run = None
     update_run_status(DB_PATH, resolved_id, RunPhase.FAILED.value, failure_reason="cancelled")
+    try:
+        asyncio.get_running_loop().create_task(asyncio.to_thread(_cleanup_sandbox_kernel, True))
+    except RuntimeError:
+        pass
     return resolved_id
 
 
@@ -683,6 +727,8 @@ async def run_execution_loop(run_id: str):
     run = active_run
     if not run or run["run_id"] != run_id:
         return
+
+    entered_phase_3 = False
 
     async def broadcast_event(event: dict):
         if not active_run or active_run["run_id"] != run_id:
@@ -840,8 +886,10 @@ async def run_execution_loop(run_id: str):
                 update_run_status(DB_PATH, run_id, RunPhase.EXECUTING.value)
                 break
 
-        # Ensure the per-run sandbox output directory exists before Phase 3 execution
+        # Ensure the per-run sandbox output directory exists and kernel is fresh before Phase 3 execution
         os.makedirs(os.path.join(OUTPUT_DIR, run_id), exist_ok=True)
+        await asyncio.to_thread(_prepare_run_kernel)
+        entered_phase_3 = True
 
         # --- Phase 3: Executor → Critic loop (streamed live) ---
         await broadcast_event(
@@ -865,9 +913,12 @@ async def run_execution_loop(run_id: str):
         def invoke_phase2() -> list[tuple[str, dict]]:
             try:
                 sig = inspect.signature(_run_graph_phase_2)
+                kwargs: dict[str, Any] = {}
                 if "on_event" in sig.parameters:
-                    return _run_graph_phase_2(graph_app, config, on_event=on_phase2_event)
-                return _run_graph_phase_2(graph_app, config)
+                    kwargs["on_event"] = on_phase2_event
+                if "cancel_event" in sig.parameters:
+                    kwargs["cancel_event"] = run.get("cancel_event")
+                return _run_graph_phase_2(graph_app, config, **kwargs)
             finally:
                 if loop.is_running():
                     loop.call_soon_threadsafe(phase2_queue.put_nowait, phase2_done)
@@ -1032,6 +1083,11 @@ async def run_execution_loop(run_id: str):
         except Exception:
             pass
     finally:
+        if entered_phase_3:
+            try:
+                await asyncio.to_thread(_cleanup_sandbox_kernel, bool(run.get("cancelled")))
+            except Exception:
+                pass
         try:
             await _close_run_websockets(run, code=1000)
         except Exception:
@@ -1052,120 +1108,122 @@ async def create_run(req: CreateRunRequest):
     """
     global active_run
 
-    if active_run is not None:
-        raise HTTPException(
-            status_code=409,
-            detail=f"A run is already active: {active_run['run_id']}. "
-            "Wait for it to complete or cancel it.",
-        )
-
-    # Security: resolve and ensure data_path stays strictly inside DATA_DIR
-    data_path = _resolve_safe_data_path(req.data_path)
-
-    if not os.path.exists(data_path):
-        raise HTTPException(
-            status_code=400,
-            detail=f"Path does not exist: {req.data_path}",
-        )
-
-    # Container-side path mapping (for Docker sandbox)
-    container_data_path = to_container_data_path(data_path, data_dir=_get_data_dir())
-
-    # Fast check BIDS status instantly
-    is_bids = _detect_is_bids(data_path)
-
-    # Validate optional run name uniqueness
-    clean_name = req.name.strip() if isinstance(req.name, str) and req.name.strip() else None
-    if clean_name and resolve_run_id(DB_PATH, clean_name):
-        raise HTTPException(
-            status_code=409,
-            detail=f"Run name '{clean_name}' is already in use.",
-        )
-
-    # Load reference run memory if provided (supports run_id or run name)
-    reference_run_memory = None
-    if req.reference_run_id:
-        reference_run_memory = _load_reference_memory(req.reference_run_id)
-        if reference_run_memory is None:
+    async with _active_run_lock:
+        if active_run is not None:
             raise HTTPException(
-                status_code=400,
-                detail=f"Reference run '{req.reference_run_id}' not found or has no run_memory.json.",
+                status_code=409,
+                detail=f"A run is already active: {active_run['run_id']}. "
+                "Wait for it to complete or cancel it.",
             )
 
-    # Generate thread ID
-    run_timestamp = datetime.now().strftime("%Y%m%d_%H%M%S")
-    run_uuid = str(uuid.uuid4())[:8]
-    thread_id = f"run_{run_timestamp}_{run_uuid}"
+        # Security: resolve and ensure data_path stays strictly inside DATA_DIR
+        data_path = _resolve_safe_data_path(req.data_path)
 
-    # Prepare initial graph state (without metadata initially)
-    initial_state = {
-        "user_directive": req.directive,
-        "data_path": container_data_path,
-        "raw_metadata": "",
-        "reference_run": reference_run_memory,
-        "analysis_plan": "",
-        "execution_logs": [],
-        "generated_plots": [],
-        "error_count": 0,
-        "retry_count": 0,
-        "critic_feedback": "",
-        "is_approved": False,
-        "plan_approved": False,
-        "planner_feedback": "",
-        "rag_history": [],
-        "executed_code_blocks": [],
-    }
+        if not os.path.exists(data_path):
+            raise HTTPException(
+                status_code=400,
+                detail=f"Path does not exist: {req.data_path}",
+            )
 
-    # Register the active run under INGEST phase
-    active_run = {
-        "run_id": thread_id,
-        "name": clean_name,
-        "directive": req.directive,
-        "data_path": data_path,
-        "container_data_path": container_data_path,
-        "is_bids": is_bids,
-        "initial_state": initial_state,
-        "phase": RunPhase.INGEST,
-        "graph_app": None,
-        "graph_config": None,
-        # Background task coordination
-        "task": None,
-        "event_log": [],
-        "event_lock": asyncio.Lock(),
-        "event_seq": 0,
-        "websockets": set(),
-        "hitl_event": asyncio.Event(),
-        "hitl_decision": None,
-        "plan_rejected": False,
-        "cancelled": False,
-        "error": None,
-    }
+        # Container-side path mapping (for Docker sandbox)
+        container_data_path = to_container_data_path(data_path, data_dir=_get_data_dir())
 
-    # Insert into SQLite database index
-    insert_run(
-        db_path=DB_PATH,
-        run_id=thread_id,
-        timestamp=datetime.now().isoformat(),
-        directive=req.directive,
-        status=RunPhase.INGEST.value,
-        is_approved=None,
-        data_path=container_data_path,
-        name=clean_name,
-    )
+        # Fast check BIDS status instantly
+        is_bids = _detect_is_bids(data_path)
 
-    # Spawn background task
-    task = asyncio.create_task(run_execution_loop(thread_id))
-    active_run["task"] = task
+        # Validate optional run name uniqueness
+        clean_name = req.name.strip() if isinstance(req.name, str) and req.name.strip() else None
+        if clean_name and resolve_run_id(DB_PATH, clean_name):
+            raise HTTPException(
+                status_code=409,
+                detail=f"Run name '{clean_name}' is already in use.",
+            )
 
-    logger.info("Created and started run %s in ingest phase for data path: %s", thread_id, req.data_path)
+        # Load reference run memory if provided (supports run_id or run name)
+        reference_run_memory = None
+        if req.reference_run_id:
+            reference_run_memory = _load_reference_memory(req.reference_run_id)
+            if reference_run_memory is None:
+                raise HTTPException(
+                    status_code=400,
+                    detail=f"Reference run '{req.reference_run_id}' not found or has no run_memory.json.",
+                )
 
-    return CreateRunResponse(
-        run_id=thread_id,
-        data_path=req.data_path,
-        container_data_path=container_data_path,
-        is_bids=is_bids,
-        name=clean_name,
-    )
+        # Generate thread ID
+        run_timestamp = datetime.now().strftime("%Y%m%d_%H%M%S")
+        run_uuid = str(uuid.uuid4())[:8]
+        thread_id = f"run_{run_timestamp}_{run_uuid}"
+
+        # Prepare initial graph state (without metadata initially)
+        initial_state = {
+            "user_directive": req.directive,
+            "data_path": container_data_path,
+            "raw_metadata": "",
+            "reference_run": reference_run_memory,
+            "analysis_plan": "",
+            "execution_logs": [],
+            "generated_plots": [],
+            "error_count": 0,
+            "retry_count": 0,
+            "critic_feedback": "",
+            "is_approved": False,
+            "plan_approved": False,
+            "planner_feedback": "",
+            "rag_history": [],
+            "executed_code_blocks": [],
+        }
+
+        # Register the active run under INGEST phase
+        active_run = {
+            "run_id": thread_id,
+            "name": clean_name,
+            "directive": req.directive,
+            "data_path": data_path,
+            "container_data_path": container_data_path,
+            "is_bids": is_bids,
+            "initial_state": initial_state,
+            "phase": RunPhase.INGEST,
+            "graph_app": None,
+            "graph_config": None,
+            # Background task coordination
+            "task": None,
+            "event_log": [],
+            "event_lock": asyncio.Lock(),
+            "event_seq": 0,
+            "websockets": set(),
+            "hitl_event": asyncio.Event(),
+            "hitl_decision": None,
+            "cancel_event": threading.Event(),
+            "plan_rejected": False,
+            "cancelled": False,
+            "error": None,
+        }
+
+        # Insert into SQLite database index
+        insert_run(
+            db_path=DB_PATH,
+            run_id=thread_id,
+            timestamp=datetime.now().isoformat(),
+            directive=req.directive,
+            status=RunPhase.INGEST.value,
+            is_approved=None,
+            data_path=container_data_path,
+            name=clean_name,
+        )
+
+        # Spawn background task
+        task = asyncio.create_task(run_execution_loop(thread_id))
+        active_run["task"] = task
+
+        logger.info("Created and started run %s in ingest phase for data path: %s", thread_id, req.data_path)
+
+        return CreateRunResponse(
+            run_id=thread_id,
+            data_path=req.data_path,
+            container_data_path=container_data_path,
+            is_bids=is_bids,
+            name=clean_name,
+        )
 
 
 @app.patch("/api/runs/{run_id}")
@@ -1488,6 +1546,26 @@ async def get_run_plot(run_id: str, filename: str):
     return FileResponse(filepath, media_type=media_type)
 
 
+@app.post("/api/runs/{run_id}/hitl")
+async def submit_hitl_decision(run_id: str, req: HitlDecisionRequest):
+    """Submit an HITL plan approval, revision feedback, or rejection over REST."""
+    resolved_id = resolve_run_id(DB_PATH, run_id) or run_id
+    if not active_run or active_run["run_id"] != resolved_id:
+        raise HTTPException(status_code=404, detail="Run not found or not active.")
+    if active_run.get("phase") != RunPhase.AWAITING_HITL:
+        raise HTTPException(status_code=409, detail="Run is not currently awaiting user decision.")
+
+    active_run["hitl_decision"] = {
+        "type": "hitl_response",
+        "decision": req.decision,
+        "feedback": (req.feedback or "").strip(),
+    }
+    active_run["hitl_event"].set()
+    return JSONResponse(
+        content={"status": "accepted", "run_id": resolved_id, "decision": req.decision}
+    )
+
+
 @app.post("/api/runs/{run_id}/cancel")
 async def cancel_run(run_id: str):
     """Cancel the active run (releases the single-session lock and notifies observers)."""
@@ -1536,7 +1614,7 @@ async def delete_run(
 
 
 @app.websocket("/api/runs/{run_id}/stream")
-async def stream_run(websocket: WebSocket, run_id: str):
+async def stream_run(websocket: WebSocket, run_id: str, last_seq: int = Query(0, ge=0)):
     """
     WebSocket endpoint that attaches to the active background run and streams events.
 
@@ -1560,11 +1638,23 @@ async def stream_run(websocket: WebSocket, run_id: str):
     lock = run.setdefault("event_lock", asyncio.Lock())
     websockets_set = run.setdefault("websockets", set())
 
-    # Replay prior events atomically before subscribing to live broadcasts
-    async with lock:
-        for event in list(run.get("event_log", [])):
+    # Replay unseen events without holding event_lock across network I/O
+    sent_seq = last_seq
+    while True:
+        async with lock:
+            pending = [
+                event
+                for event in run.get("event_log", [])
+                if (event.get("seq") or 0) > sent_seq
+            ]
+            if not pending:
+                websockets_set.add(websocket)
+                break
+        for event in pending:
             await websocket.send_json(event)
-        websockets_set.add(websocket)
+            ev_seq = event.get("seq")
+            if isinstance(ev_seq, int) and ev_seq > sent_seq:
+                sent_seq = ev_seq
 
     try:
         while True:
@@ -1621,7 +1711,12 @@ def _run_graph_phase_1(graph_app, initial_state: dict | None, config: dict) -> N
         pass
 
 
-def _run_graph_phase_2(graph_app, config: dict, on_event=None) -> list[tuple[str, dict]]:
+def _run_graph_phase_2(
+    graph_app,
+    config: dict,
+    on_event=None,
+    cancel_event: threading.Event | None = None,
+) -> list[tuple[str, dict]]:
     """
     Resume graph execution after HITL approval (stream(None, config)).
     Collects all node events (executor, critic) and optionally forwards each
@@ -1629,6 +1724,8 @@ def _run_graph_phase_2(graph_app, config: dict, on_event=None) -> list[tuple[str
     """
     events = []
     for event in graph_app.stream(None, config=config):
+        if cancel_event is not None and cancel_event.is_set():
+            break
         for node_name, node_data in event.items():
             events.append((node_name, node_data))
             if on_event is not None:

@@ -9,14 +9,17 @@ logger = logging.getLogger("eeg_agent.web.db")
 
 
 def _get_connection(db_path: str) -> sqlite3.Connection:
-    """Return a database connection."""
-    return sqlite3.connect(db_path, check_same_thread=False)
+    """Return a database connection with busy_timeout configured."""
+    conn = sqlite3.connect(db_path, check_same_thread=False)
+    conn.execute("PRAGMA busy_timeout = 5000")
+    return conn
 
 
 @contextmanager
 def _db_connection(db_path: str):
     """Open a SQLite connection, commit/rollback transaction, and always close it."""
     conn = sqlite3.connect(db_path, check_same_thread=False)
+    conn.execute("PRAGMA busy_timeout = 5000")
     try:
         yield conn
         conn.commit()
@@ -83,6 +86,7 @@ def init_db(db_path: str) -> None:
     with _db_connection(db_path) as conn:
         try:
             conn.execute("PRAGMA auto_vacuum = INCREMENTAL")
+            conn.execute("PRAGMA journal_mode = WAL")
         except sqlite3.OperationalError:
             pass
         conn.execute("""
@@ -344,6 +348,64 @@ def prune_intermediate_checkpoints(db_path: str, run_id: str) -> int:
         _reclaim_sqlite_space(db_path, allow_full_vacuum=False)
         logger.info("Pruned %d intermediate checkpoint/write rows for run %s.", pruned, run_id)
     return pruned
+
+
+def prune_all_stale_checkpoints(db_path: str) -> int:
+    """
+    Remove orphaned checkpoints/writes whose thread_id is no longer in runs_index,
+    prune intermediate checkpoints for all terminal runs, and VACUUM freed space.
+    """
+    if not os.path.exists(db_path):
+        return 0
+    total_deleted = 0
+    try:
+        with _db_connection(db_path) as conn:
+            has_cp = conn.execute(
+                "SELECT 1 FROM sqlite_master WHERE type='table' AND name='checkpoints'"
+            ).fetchone()
+            if not has_cp:
+                return 0
+
+            for table in ("checkpoints", "writes"):
+                try:
+                    res = conn.execute(
+                        f"DELETE FROM {table} WHERE thread_id NOT IN (SELECT run_id FROM runs_index)"
+                    )
+                    total_deleted += res.rowcount or 0
+                except sqlite3.OperationalError:
+                    pass
+
+            terminal_ids = [
+                row[0]
+                for row in conn.execute(
+                    "SELECT run_id FROM runs_index WHERE status IN ('completed', 'failed')"
+                ).fetchall()
+            ]
+            for run_id in terminal_ids:
+                latest = conn.execute(
+                    "SELECT checkpoint_id FROM checkpoints WHERE thread_id = ? ORDER BY rowid DESC LIMIT 1",
+                    (run_id,),
+                ).fetchone()
+                if not latest:
+                    continue
+                keep_id = latest[0]
+                for table in ("checkpoints", "writes"):
+                    try:
+                        res = conn.execute(
+                            f"DELETE FROM {table} WHERE thread_id = ? AND checkpoint_id != ?",
+                            (run_id, keep_id),
+                        )
+                        total_deleted += res.rowcount or 0
+                    except sqlite3.OperationalError:
+                        pass
+    except sqlite3.OperationalError as e:
+        logger.error("Failed to prune stale checkpoints: %s", e)
+        return 0
+
+    if total_deleted > 0:
+        _reclaim_sqlite_space(db_path, allow_full_vacuum=True)
+        logger.info("Pruned %d stale/intermediate checkpoint rows from %s.", total_deleted, db_path)
+    return total_deleted
 
 
 def sync_past_runs(db_path: str, output_dir: str) -> None:

@@ -19,15 +19,22 @@ TOKEN = config.get_val("sandbox.jupyter_token", "JUPYTER_TOKEN")
 
 
 def _get_gateway_url() -> str:
-    return str(config.get_val("sandbox.gateway_url", "GATEWAY_URL") or "http://localhost:8888").rstrip("/")
+    val = config.get_val("sandbox.gateway_url", "GATEWAY_URL")
+    if not isinstance(val, str) or not val.strip():
+        return "http://localhost:8888"
+    return val.strip().rstrip("/")
 
 
 def _get_ws_gateway_url() -> str:
-    return str(config.get_val("sandbox.ws_gateway_url", "WS_GATEWAY_URL") or "ws://localhost:8888").rstrip("/")
+    val = config.get_val("sandbox.ws_gateway_url", "WS_GATEWAY_URL")
+    if not isinstance(val, str) or not val.strip():
+        return "ws://localhost:8888"
+    return val.strip().rstrip("/")
 
 
 def _get_jupyter_token() -> str:
-    return str(config.get_val("sandbox.jupyter_token", "JUPYTER_TOKEN") or "")
+    val = config.get_val("sandbox.jupyter_token", "JUPYTER_TOKEN")
+    return val.strip() if isinstance(val, str) else ""
 
 
 def _get_http_timeout() -> float:
@@ -50,6 +57,66 @@ def _reset_cached_kernel() -> None:
     if kernel_id:
         _sandbox_env_cache.pop(kernel_id, None)
     kernel_id = None
+
+
+def interrupt_kernel(kid: str | None = None) -> bool:
+    """Best-effort interrupt of an active Jupyter kernel (e.g. on timeout or run cancel)."""
+    target_kid = kid or kernel_id
+    if not target_kid:
+        return False
+    try:
+        gateway_url = _get_gateway_url()
+        token = _get_jupyter_token()
+        http_timeout = _get_http_timeout()
+        headers = {"Authorization": f"token {token}"} if token else {}
+        req = urllib.request.Request(
+            f"{gateway_url}/api/kernels/{target_kid}/interrupt",
+            headers=headers,
+            method="POST",
+        )
+        with urllib.request.urlopen(req, timeout=http_timeout):
+            logger.info("Sent interrupt to Jupyter kernel: %s", target_kid)
+            return True
+    except Exception as e:
+        logger.warning("Failed to interrupt Jupyter kernel %s: %s", target_kid, e)
+        return False
+
+
+def delete_kernel(kid: str | None = None) -> bool:
+    """Best-effort deletion of a Jupyter kernel so RAM state never leaks across runs."""
+    global kernel_id
+    target_kid = kid or kernel_id
+    if not target_kid:
+        return False
+    try:
+        gateway_url = _get_gateway_url()
+        token = _get_jupyter_token()
+        http_timeout = _get_http_timeout()
+        headers = {"Authorization": f"token {token}"} if token else {}
+        req = urllib.request.Request(
+            f"{gateway_url}/api/kernels/{target_kid}",
+            headers=headers,
+            method="DELETE",
+        )
+        with urllib.request.urlopen(req, timeout=http_timeout):
+            logger.info("Deleted Jupyter kernel: %s", target_kid)
+        return True
+    except Exception as e:
+        logger.warning("Failed to delete Jupyter kernel %s: %s", target_kid, e)
+        return False
+    finally:
+        if target_kid == kernel_id:
+            _reset_cached_kernel()
+        else:
+            _sandbox_env_cache.pop(target_kid, None)
+
+
+def reset_run_kernel() -> None:
+    """Delete any cached kernel before starting a new run's execution phase."""
+    if kernel_id:
+        delete_kernel(kernel_id)
+    else:
+        _reset_cached_kernel()
 
 
 def get_or_create_kernel():
@@ -188,6 +255,7 @@ def stateful_jupyter_exec(code_string: str) -> str:
                     elapsed = time.time() - start_time
                     if elapsed > execution_timeout:
                         logger.error("Jupyter sandbox execution exceeded total timeout limit of %ss.", execution_timeout)
+                        interrupt_kernel(kid)
                         outputs.append(f"\nExecution timed out (exceeded total limit of {execution_timeout}s).")
                         error_occurred = True
                         break
