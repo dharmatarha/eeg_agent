@@ -1,0 +1,168 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1380 830" width="1380" height="830">
+
+  <defs>
+    <filter id="cardShadow" x="-8%" y="-8%" width="116%" height="122%">
+      <feGaussianBlur in="SourceAlpha" stdDeviation="2.4" result="blur"/>
+      <feOffset in="blur" dx="0" dy="2" result="offsetBlur"/>
+      <feComponentTransfer in="offsetBlur" result="shadow">
+        <feFuncA type="linear" slope="0.07"/>
+      </feComponentTransfer>
+      <feMerge>
+        <feMergeNode in="shadow"/>
+        <feMergeNode in="SourceGraphic"/>
+      </feMerge>
+    </filter>
+    <marker id="arrowSlate" viewBox="0 0 10 10" refX="8.5" refY="5" markerWidth="6.5" markerHeight="6.5" orient="auto-start-reverse">
+      <path d="M 1 1.5 L 8.5 5 L 1 8.5 z" fill="#475569"/>
+    </marker>
+    <marker id="arrowBlue" viewBox="0 0 10 10" refX="8.5" refY="5" markerWidth="6.5" markerHeight="6.5" orient="auto-start-reverse">
+      <path d="M 1 1.5 L 8.5 5 L 1 8.5 z" fill="#2563EB"/>
+    </marker>
+    <marker id="arrowIndigo" viewBox="0 0 10 10" refX="8.5" refY="5" markerWidth="6.5" markerHeight="6.5" orient="auto-start-reverse">
+      <path d="M 1 1.5 L 8.5 5 L 1 8.5 z" fill="#4F46E5"/>
+    </marker>
+    <marker id="arrowTeal" viewBox="0 0 10 10" refX="8.5" refY="5" markerWidth="6.5" markerHeight="6.5" orient="auto-start-reverse">
+      <path d="M 1 1.5 L 8.5 5 L 1 8.5 z" fill="#0D9488"/>
+    </marker>
+    <marker id="arrowAmber" viewBox="0 0 10 10" refX="8.5" refY="5" markerWidth="6.5" markerHeight="6.5" orient="auto-start-reverse">
+      <path d="M 1 1.5 L 8.5 5 L 1 8.5 z" fill="#D97706"/>
+    </marker>
+    <marker id="arrowRose" viewBox="0 0 10 10" refX="8.5" refY="5" markerWidth="6.5" markerHeight="6.5" orient="auto-start-reverse">
+      <path d="M 1 1.5 L 8.5 5 L 1 8.5 z" fill="#E11D48"/>
+    </marker>
+    <style>
+      .sans { font-family: Lato, 'DejaVu Sans', 'Liberation Sans', sans-serif; }
+      .mono { font-family: 'DejaVu Sans Mono', 'Liberation Mono', monospace; }
+    </style>
+  </defs>
+
+<rect x="0" y="0" width="1380" height="830" fill="#FFFFFF"/>
+<rect x="32" y="22" width="1316" height="114" rx="14" fill="#F8FAFC" stroke="#CBD5E1" stroke-width="1.5"/>
+<text x="54" y="46" class="sans" font-size="11.5" font-weight="800" letter-spacing="1.1" fill="#64748B">USER INTERFACES &amp; BRIDGE RUNTIME</text>
+<g filter="url(#cardShadow)">
+<rect x="54" y="58" width="412" height="64" rx="10" fill="#FFFFFF" stroke="#93C5FD" stroke-width="1.5"/>
+<path d="M 64 58 H 456 Q 466 58 466 68 V 64.5 H 54 V 68 Q 54 58 64 58 Z" fill="#2563EB"/>
+</g>
+<text x="74" y="86" class="sans" font-size="14.2" font-weight="800" fill="#0F172A">EEG-ADK Analysis Studio (Next.js UI)</text>
+<text x="74" y="108" class="sans" font-size="11.5" fill="#475569">assistant-ui Tabs · HITL Review Cards · Searchable Run Sidebar</text>
+<g filter="url(#cardShadow)">
+<rect x="536" y="58" width="428" height="64" rx="10" fill="#FFFFFF" stroke="#A5B4FC" stroke-width="1.5"/>
+<path d="M 546 58 H 954 Q 964 58 964 68 V 64.5 H 536 V 68 Q 536 58 546 58 Z" fill="#4F46E5"/>
+</g>
+<text x="556" y="86" class="sans" font-size="14.2" font-weight="800" fill="#0F172A">FastAPI Bridge Server</text>
+<g><rect x="796.0" y="72.0" width="152.0" height="20.0" rx="10.0" fill="#EEF2FF" stroke="#A5B4FC" stroke-width="1.2"/><text x="872.0" y="85.4" text-anchor="middle" class="mono" font-size="9.8" font-weight="700" fill="#4338CA">src/web/server.py</text></g>
+<text x="556" y="108" class="sans" font-size="11.5" fill="#475569">REST + Sequenced WebSockets · Async Callbacks · Phase Hydration</text>
+<g filter="url(#cardShadow)">
+<rect x="1034" y="58" width="292" height="64" rx="10" fill="#FFFFFF" stroke="#CBD5E1" stroke-width="1.5"/>
+<path d="M 1044 58 H 1316 Q 1326 58 1326 68 V 64.5 H 1034 V 68 Q 1034 58 1044 58 Z" fill="#64748B"/>
+</g>
+<text x="1054" y="86" class="sans" font-size="14.2" font-weight="800" fill="#0F172A">CLI Runner</text>
+<g><rect x="1200.0" y="72.0" width="108.0" height="20.0" rx="10.0" fill="#F1F5F9" stroke="#CBD5E1" stroke-width="1.2"/><text x="1254.0" y="85.5" text-anchor="middle" class="mono" font-size="10.0" font-weight="700" fill="#334155">main.py</text></g>
+<text x="1054" y="108" class="sans" font-size="11.5" fill="#475569">Direct shell HITL loop (eeg-agent)</text>
+<path d="M 470 90 L 532 90" fill="none" stroke="#2563EB" stroke-width="2.0" marker-start="url(#arrowBlue)" marker-end="url(#arrowBlue)"/>
+<rect x="32" y="186" width="1316" height="328" rx="14" fill="#F5F3FF" fill-opacity="0.55" stroke="#C4B5FD" stroke-width="1.6" stroke-dasharray="7,5"/>
+<text x="54" y="211" class="sans" font-size="11.5" font-weight="800" letter-spacing="1.1" fill="#5B21B6">LANGGRAPH STATE-MACHINE ORCHESTRATION  ·  src/graph/workflow.py  ·  SHARED AgentState</text>
+<g><rect x="899.0" y="195.5" width="194.0" height="21.0" rx="10.5" fill="#FFFFFF" stroke="#A5B4FC" stroke-width="1.2"/><text x="996.0" y="209.6" text-anchor="middle" class="sans" font-size="10.3" font-weight="700" fill="#4338CA">LLM Factory (Per-Role)</text></g>
+<path d="M 750 122 L 750 182" fill="none" stroke="#4F46E5" stroke-width="2.1" marker-end="url(#arrowIndigo)"/>
+<g><rect x="629.0" y="143.5" width="242.0" height="21.0" rx="10.5" fill="#FFFFFF" stroke="#A5B4FC" stroke-width="1.2"/><text x="750.0" y="157.6" text-anchor="middle" class="sans" font-size="10.3" font-weight="700" fill="#4338CA">Phase 0 Metadata → AgentState</text></g>
+<path d="M 1180 122 L 1180 182" fill="none" stroke="#475569" stroke-width="1.9" stroke-dasharray="6,4" marker-end="url(#arrowSlate)"/>
+<g><rect x="1086.0" y="143.5" width="188.0" height="21.0" rx="10.5" fill="#FFFFFF" stroke="#CBD5E1" stroke-width="1.2"/><text x="1180.0" y="157.6" text-anchor="middle" class="sans" font-size="10.2" font-weight="700" fill="#334155">Direct CLI invocation</text></g>
+<g filter="url(#cardShadow)">
+<rect x="54" y="234" width="294" height="212" rx="10" fill="#FFFFFF" stroke="#A5B4FC" stroke-width="1.5"/>
+<path d="M 64 234 H 338 Q 348 234 348 244 V 240.5 H 54 V 244 Q 54 234 64 234 Z" fill="#4F46E5"/>
+</g>
+<text x="74" y="265" class="sans" font-size="14.5" font-weight="800" fill="#0F172A">1. Lead Planner</text>
+<g><rect x="221.0" y="250.0" width="114.0" height="20.0" rx="10.0" fill="#EEF2FF" stroke="#A5B4FC" stroke-width="1.2"/><text x="278.0" y="263.4" text-anchor="middle" class="mono" font-size="9.8" font-weight="700" fill="#4338CA">planner.py</text></g>
+<text x="74" y="286" class="sans" font-size="11.5" font-weight="600" fill="#4338CA">Neuroinformatics Strategist</text>
+<line x1="74" y1="298" x2="328" y2="298" stroke="#E2E8F0" stroke-width="1"/>
+<text x="74" y="319" class="sans" font-size="11.2" fill="#475569">• Ingests Phase 0 raw_metadata</text>
+<text x="74" y="339" class="sans" font-size="11.2" fill="#475569">• Queries offline RAG conventions</text>
+<text x="74" y="359" class="sans" font-size="11.2" fill="#475569">• Checks cross-subject consistency</text>
+<text x="74" y="379" class="sans" font-size="11.2" fill="#475569">• Asks clarifying questions if vague</text>
+<text x="74" y="399" class="sans" font-size="11.2" fill="#475569">• Outputs structured Analysis Plan</text>
+<text x="74" y="424" class="mono" font-size="10.0" fill="#64748B">Retries malformed plans (max 3)</text>
+<g filter="url(#cardShadow)">
+<rect x="406" y="254" width="196" height="172" rx="10" fill="#FFFFFF" stroke="#FCD34D" stroke-width="1.5"/>
+<path d="M 416 254 H 592 Q 602 254 602 264 V 260.5 H 406 V 264 Q 406 254 416 254 Z" fill="#D97706"/>
+</g>
+<text x="504" y="284" text-anchor="middle" class="sans" font-size="13.5" font-weight="800" fill="#0F172A">HITL Approval Gate</text>
+<g><rect x="434.0" y="296.0" width="140.0" height="20.0" rx="10.0" fill="#FFFBEB" stroke="#FCD34D" stroke-width="1.2"/><text x="504.0" y="309.4" text-anchor="middle" class="mono" font-size="9.8" font-weight="700" fill="#B45309">interrupt_before</text></g>
+<line x1="424" y1="324" x2="584" y2="324" stroke="#FDE68A" stroke-width="1"/>
+<text x="504" y="346" text-anchor="middle" class="sans" font-size="11.2" font-weight="600" fill="#0F766E">Approve → Executor</text>
+<text x="504" y="368" text-anchor="middle" class="sans" font-size="11.2" font-weight="600" fill="#4338CA">Revise → Planner</text>
+<text x="504" y="390" text-anchor="middle" class="sans" font-size="11.2" font-weight="600" fill="#BE123C">Reject → Abort (END)</text>
+<text x="504" y="413" text-anchor="middle" class="mono" font-size="9.8" fill="#64748B">plan_approved flag</text>
+<g filter="url(#cardShadow)">
+<rect x="660" y="234" width="294" height="212" rx="10" fill="#FFFFFF" stroke="#99F6E4" stroke-width="1.5"/>
+<path d="M 670 234 H 944 Q 954 234 954 244 V 240.5 H 660 V 244 Q 660 234 670 234 Z" fill="#0D9488"/>
+</g>
+<text x="680" y="265" class="sans" font-size="14.5" font-weight="800" fill="#0F172A">2. Executor</text>
+<g><rect x="827.0" y="250.0" width="114.0" height="20.0" rx="10.0" fill="#F0FDFA" stroke="#99F6E4" stroke-width="1.2"/><text x="884.0" y="263.4" text-anchor="middle" class="mono" font-size="9.8" font-weight="700" fill="#0F766E">executor.py</text></g>
+<text x="680" y="286" class="sans" font-size="11.5" font-weight="600" fill="#0F766E">MNE-Python Programmer</text>
+<line x1="680" y1="298" x2="934" y2="298" stroke="#E2E8F0" stroke-width="1"/>
+<text x="680" y="319" class="sans" font-size="11.2" fill="#475569">• Stateful Jupyter Sandbox (:8888)</text>
+<text x="680" y="339" class="sans" font-size="11.2" fill="#475569">• preload=False &amp; MEMMAP 10M</text>
+<text x="680" y="359" class="sans" font-size="11.2" fill="#475569">• Self-debugs tracebacks via RAG/Web</text>
+<text x="680" y="379" class="sans" font-size="11.2" fill="#475569">• gc.collect() + plt.close("all")</text>
+<text x="680" y="399" class="sans" font-size="11.2" fill="#475569">• Streams logs &amp; Base64 PNG plots</text>
+<text x="680" y="424" class="mono" font-size="10.0" fill="#64748B">Tags blocks with 1-based iteration</text>
+<g filter="url(#cardShadow)">
+<rect x="1018" y="234" width="308" height="212" rx="10" fill="#FFFFFF" stroke="#FCD34D" stroke-width="1.5"/>
+<path d="M 1028 234 H 1316 Q 1326 234 1326 244 V 240.5 H 1018 V 244 Q 1018 234 1028 234 Z" fill="#D97706"/>
+</g>
+<text x="1038" y="265" class="sans" font-size="14.5" font-weight="800" fill="#0F172A">3. Multimodal Critic</text>
+<g><rect x="1204.0" y="250.0" width="108.0" height="20.0" rx="10.0" fill="#FFFBEB" stroke="#FCD34D" stroke-width="1.2"/><text x="1258.0" y="263.4" text-anchor="middle" class="mono" font-size="9.8" font-weight="700" fill="#B45309">critic.py</text></g>
+<text x="1038" y="286" class="sans" font-size="11.5" font-weight="600" fill="#B45309">VLM Quality Assurance</text>
+<line x1="1038" y1="298" x2="1306" y2="298" stroke="#E2E8F0" stroke-width="1"/>
+<text x="1038" y="319" class="sans" font-size="11.2" fill="#475569">• Audits plan &amp; SANDBOX_PACKAGES</text>
+<text x="1038" y="339" class="sans" font-size="11.2" fill="#475569">• Inspects Base64 PNGs (max 8, 1600px)</text>
+<text x="1038" y="359" class="sans" font-size="11.2" fill="#475569">• Checks ocular/muscle/channel SNR</text>
+<text x="1038" y="379" class="sans" font-size="11.2" fill="#475569">• REJECT → feedback loop to Executor</text>
+<text x="1038" y="399" class="sans" font-size="11.2" fill="#475569">• APPROVE → Methods &amp; Results text</text>
+<text x="1038" y="424" class="mono" font-size="10.0" fill="#64748B">Strips &lt;think&gt; · parse_critic_verdict</text>
+<path d="M 348 340 L 402 340" fill="none" stroke="#4F46E5" stroke-width="2.0" marker-end="url(#arrowIndigo)"/>
+<path d="M 602 340 L 656 340" fill="none" stroke="#0D9488" stroke-width="2.0" marker-end="url(#arrowTeal)"/>
+<path d="M 954 340 L 1014 340" fill="none" stroke="#0D9488" stroke-width="2.0" marker-end="url(#arrowTeal)"/>
+<path d="M 504 426 L 504 474 Q 504 482 496 482 L 209 482 Q 201 482 201 474 L 201 450" fill="none" stroke="#4F46E5" stroke-width="1.9" stroke-dasharray="6,4" marker-end="url(#arrowIndigo)"/>
+<g><rect x="247.0" y="471.5" width="210.0" height="21.0" rx="10.5" fill="#FFFFFF" stroke="#A5B4FC" stroke-width="1.2"/><text x="352.0" y="485.6" text-anchor="middle" class="sans" font-size="10.2" font-weight="700" fill="#4338CA">planner_feedback (Plan Revision)</text></g>
+<path d="M 1172 446 L 1172 474 Q 1172 482 1164 482 L 815 482 Q 807 482 807 474 L 807 450" fill="none" stroke="#E11D48" stroke-width="1.9" stroke-dasharray="6,4" marker-end="url(#arrowRose)"/>
+<g><rect x="862.0" y="471.5" width="256.0" height="21.0" rx="10.5" fill="#FFFFFF" stroke="#FDA4AF" stroke-width="1.2"/><text x="990.0" y="485.6" text-anchor="middle" class="sans" font-size="10.2" font-weight="700" fill="#BE123C">REJECT → Retry (capped at max_retries=5)</text></g>
+<rect x="32" y="564" width="1316" height="244" rx="14" fill="#F8FAFC" stroke="#CBD5E1" stroke-width="1.5"/>
+<text x="150" y="589" class="sans" font-size="11.2" font-weight="800" letter-spacing="1.0" fill="#64748B">7 REGISTERED AGENT TOOLS (DATA_DIR / OUTPUT_DIR CONFINED)  &amp;  FINALIZATION</text>
+<g filter="url(#cardShadow)">
+<rect x="54" y="606" width="408" height="182" rx="10" fill="#FFFFFF" stroke="#A5B4FC" stroke-width="1.5"/>
+<path d="M 64 606 H 452 Q 462 606 462 616 V 612.5 H 54 V 616 Q 54 606 64 606 Z" fill="#4F46E5"/>
+</g>
+<text x="72" y="633" class="sans" font-size="12.8" font-weight="800" fill="#4338CA">Planner Tools (5)</text>
+<line x1="72" y1="644" x2="444" y2="644" stroke="#E2E8F0" stroke-width="1"/>
+<text x="72" y="665" class="mono" font-size="10.4" font-weight="700" fill="#0F172A">metadata_extractor</text><text x="228" y="665" class="sans" font-size="10.6" fill="#475569">Raw headers &amp; triggers</text>
+<text x="72" y="688" class="mono" font-size="10.4" font-weight="700" fill="#0F172A">bids_inspector</text><text x="228" y="688" class="sans" font-size="10.6" fill="#475569">BIDS subjects &amp; rep header</text>
+<text x="72" y="711" class="mono" font-size="10.4" font-weight="700" fill="#0F172A">dataset_explorer</text><text x="228" y="711" class="sans" font-size="10.6" fill="#475569">list, read sidecars, verify</text>
+<text x="72" y="734" class="mono" font-size="10.4" font-weight="700" fill="#0F172A">scientific_rag</text><text x="228" y="734" class="sans" font-size="10.6" fill="#475569">ChromaDB methods &amp; API</text>
+<text x="72" y="757" class="mono" font-size="10.4" font-weight="700" fill="#0F172A">read_reference_run_file</text><text x="234" y="757" class="sans" font-size="10.6" fill="#475569">Prior reports &amp; scripts</text>
+<g filter="url(#cardShadow)">
+<rect x="486" y="606" width="428" height="182" rx="10" fill="#FFFFFF" stroke="#99F6E4" stroke-width="1.5"/>
+<path d="M 496 606 H 904 Q 914 606 914 616 V 612.5 H 486 V 616 Q 486 606 496 606 Z" fill="#0D9488"/>
+</g>
+<text x="504" y="633" class="sans" font-size="12.8" font-weight="800" fill="#0F766E">Executor Tools (4)</text>
+<line x1="504" y1="644" x2="896" y2="644" stroke="#E2E8F0" stroke-width="1"/>
+<text x="504" y="667" class="mono" font-size="10.3" font-weight="700" fill="#0F172A">stateful_jupyter_exec</text><text x="664" y="667" class="sans" font-size="10.4" fill="#475569">WS kernel (execute_reply + idle)</text>
+<text x="504" y="694" class="mono" font-size="10.3" font-weight="700" fill="#0F172A">scientific_rag</text><text x="664" y="694" class="sans" font-size="10.4" fill="#475569">Parent-Child MNE API docs</text>
+<text x="504" y="721" class="mono" font-size="10.3" font-weight="700" fill="#0F172A">web_search</text><text x="664" y="721" class="sans" font-size="10.4" fill="#475569">ddgs docs &amp; error debugging</text>
+<text x="504" y="748" class="mono" font-size="10.3" font-weight="700" fill="#0F172A">read_reference_run_file</text><text x="664" y="748" class="sans" font-size="10.4" fill="#475569">Reuse verified scripts</text>
+<g filter="url(#cardShadow)">
+<rect x="938" y="606" width="388" height="182" rx="10" fill="#FFFFFF" stroke="#FCD34D" stroke-width="1.5"/>
+<path d="M 948 606 H 1316 Q 1326 606 1326 616 V 612.5 H 938 V 616 Q 938 606 948 606 Z" fill="#D97706"/>
+</g>
+<text x="956" y="633" class="sans" font-size="12.8" font-weight="800" fill="#B45309">Phase 4 Finalization &amp; Persistence</text>
+<line x1="956" y1="644" x2="1308" y2="644" stroke="#E2E8F0" stroke-width="1"/>
+<text x="956" y="667" class="mono" font-size="10.3" font-weight="700" fill="#0F172A">final_report.md</text><text x="1104" y="667" class="sans" font-size="10.5" fill="#475569">Reader-first + audit appendix</text>
+<text x="956" y="692" class="mono" font-size="10.3" font-weight="700" fill="#0F172A">analysis_pipeline.py</text><text x="1104" y="692" class="sans" font-size="10.5" fill="#475569">Compiled MNE-Python script</text>
+<text x="956" y="717" class="mono" font-size="10.3" font-weight="700" fill="#0F172A">run_memory.json</text><text x="1104" y="717" class="sans" font-size="10.5" fill="#475569">Name, summary, parameters</text>
+<text x="956" y="742" class="mono" font-size="10.3" font-weight="700" fill="#0F172A">plot_*.png</text><text x="1104" y="742" class="sans" font-size="10.5" fill="#475569">Saved Matplotlib artifacts</text>
+<text x="956" y="767" class="mono" font-size="10.3" font-weight="700" fill="#0F172A">checkpoints.sqlite</text><text x="1104" y="767" class="sans" font-size="10.5" fill="#475569">runs_index + pruned state</text>
+<path d="M 110 446 L 110 602" fill="none" stroke="#4F46E5" stroke-width="1.9" marker-start="url(#arrowIndigo)" marker-end="url(#arrowIndigo)"/>
+<path d="M 744 446 L 744 602" fill="none" stroke="#0D9488" stroke-width="1.9" marker-start="url(#arrowTeal)" marker-end="url(#arrowTeal)"/>
+<path d="M 1244 446 L 1244 602" fill="none" stroke="#D97706" stroke-width="2.0" marker-end="url(#arrowAmber)"/>
+<g><rect x="1168.0" y="527.5" width="152.0" height="21.0" rx="10.5" fill="#FFFFFF" stroke="#FCD34D" stroke-width="1.2"/><text x="1244.0" y="541.5" text-anchor="middle" class="sans" font-size="10.1" font-weight="700" fill="#B45309">APPROVE / Max Retries</text></g>
+</svg>

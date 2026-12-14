@@ -10,32 +10,7 @@ The system is built on a **State-Graph orchestration framework** (powered by Lan
 
 The system delegates specialized tasks to three primary agents, each configured with highly specific system prompts and tools.
 
-```
-       +-------------------------------------------------------------+
-       |                  EEG-ADK Analysis Studio (UI)               |
-       +------------------------------+------------------------------+
-                                      |
-                         REST & WebSocket Protocol
-                                      v
-       +-------------------------------------------------------------+
-       |                     FastAPI Bridge Server                   |
-       |                   (src/web/server.py Node)                  |
-       +------------------------------+------------------------------+
-                                      |
-                            LangGraph State Machine
-                                      |
-      +-------------------------------+-------------------------------+
-      |                               |                               |
-      v                               v                               v
-🧠 Lead Planner                💻 Executor                     👁️ Critic
-(src/agents/planner.py)       (src/agents/executor.py)        (src/agents/critic.py)
-      |                               |                               |
-      +--> metadata_extractor         +--> stateful_jupyter_exec      +--> Visual SNR
-      +--> bids_inspector             +--> web_search                 +--> Matplotlib checks
-      +--> dataset_explorer           +--> scientific_rag             +--> Audit methods
-      +--> scientific_rag             +--> read_reference_run_file
-      +--> read_reference_run_file
-```
+![Agent Roles and Orchestration](docs/images/agent_orchestration.png)
 
 ### 🧠 Lead Planner (Strategist)
 - **Role:** Neuroinformatics & Workflow Design

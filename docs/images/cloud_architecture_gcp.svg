@@ -1,0 +1,188 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1480 996" width="1480" height="996">
+
+  <defs>
+    <filter id="cardShadow" x="-8%" y="-8%" width="116%" height="122%">
+      <feGaussianBlur in="SourceAlpha" stdDeviation="2.4" result="blur"/>
+      <feOffset in="blur" dx="0" dy="2" result="offsetBlur"/>
+      <feComponentTransfer in="offsetBlur" result="shadow">
+        <feFuncA type="linear" slope="0.07"/>
+      </feComponentTransfer>
+      <feMerge>
+        <feMergeNode in="shadow"/>
+        <feMergeNode in="SourceGraphic"/>
+      </feMerge>
+    </filter>
+    <marker id="arrowSlate" viewBox="0 0 10 10" refX="8.5" refY="5" markerWidth="6.5" markerHeight="6.5" orient="auto-start-reverse">
+      <path d="M 1 1.5 L 8.5 5 L 1 8.5 z" fill="#475569"/>
+    </marker>
+    <marker id="arrowBlue" viewBox="0 0 10 10" refX="8.5" refY="5" markerWidth="6.5" markerHeight="6.5" orient="auto-start-reverse">
+      <path d="M 1 1.5 L 8.5 5 L 1 8.5 z" fill="#2563EB"/>
+    </marker>
+    <marker id="arrowIndigo" viewBox="0 0 10 10" refX="8.5" refY="5" markerWidth="6.5" markerHeight="6.5" orient="auto-start-reverse">
+      <path d="M 1 1.5 L 8.5 5 L 1 8.5 z" fill="#4F46E5"/>
+    </marker>
+    <marker id="arrowTeal" viewBox="0 0 10 10" refX="8.5" refY="5" markerWidth="6.5" markerHeight="6.5" orient="auto-start-reverse">
+      <path d="M 1 1.5 L 8.5 5 L 1 8.5 z" fill="#0D9488"/>
+    </marker>
+    <marker id="arrowAmber" viewBox="0 0 10 10" refX="8.5" refY="5" markerWidth="6.5" markerHeight="6.5" orient="auto-start-reverse">
+      <path d="M 1 1.5 L 8.5 5 L 1 8.5 z" fill="#D97706"/>
+    </marker>
+    <marker id="arrowRose" viewBox="0 0 10 10" refX="8.5" refY="5" markerWidth="6.5" markerHeight="6.5" orient="auto-start-reverse">
+      <path d="M 1 1.5 L 8.5 5 L 1 8.5 z" fill="#E11D48"/>
+    </marker>
+    <style>
+      .sans { font-family: Lato, 'DejaVu Sans', 'Liberation Sans', sans-serif; }
+      .mono { font-family: 'DejaVu Sans Mono', 'Liberation Mono', monospace; }
+    </style>
+  </defs>
+
+<rect x="0" y="0" width="1480" height="996" fill="#FFFFFF"/>
+<rect x="34" y="20" width="1412" height="122" rx="14" fill="#F8FAFC" stroke="#CBD5E1" stroke-width="1.5"/>
+<text x="56" y="44" class="sans" font-size="11.5" font-weight="800" letter-spacing="1.1" fill="#64748B">GLOBAL TEAM ACCESS &amp; IDENTITY LAYER</text>
+<g filter="url(#cardShadow)">
+<rect x="56" y="56" width="558" height="72" rx="10" fill="#FFFFFF" stroke="#93C5FD" stroke-width="1.5"/>
+<path d="M 66 56 H 604 Q 614 56 614 66 V 62.5 H 56 V 66 Q 56 56 66 56 Z" fill="#2563EB"/>
+</g>
+<text x="78" y="87" class="sans" font-size="15" font-weight="800" fill="#0F172A">Team Researcher Browser</text>
+<g><rect x="425.0" y="71.5" width="174.0" height="21.0" rx="10.5" fill="#EFF6FF" stroke="#93C5FD" stroke-width="1.2"/><text x="512.0" y="85.7" text-anchor="middle" class="sans" font-size="10.5" font-weight="700" fill="#1D4ED8">Anywhere in the world</text></g>
+<text x="78" y="111" class="sans" font-size="11.6" font-weight="500" fill="#475569">Same-Origin Web Studio · Direct GCS Uploads · HITL Plan Review · Live WS Plots</text>
+<g filter="url(#cardShadow)">
+<rect x="792" y="56" width="632" height="72" rx="10" fill="#FFFFFF" stroke="#A5B4FC" stroke-width="1.5"/>
+<path d="M 802 56 H 1414 Q 1424 56 1424 66 V 62.5 H 792 V 66 Q 792 56 802 56 Z" fill="#4F46E5"/>
+</g>
+<text x="814" y="87" class="sans" font-size="15" font-weight="800" fill="#0F172A">Cloud Run Direct IAP (--iap)</text>
+<g><rect x="1211.0" y="71.5" width="198.0" height="21.0" rx="10.5" fill="#EEF2FF" stroke="#A5B4FC" stroke-width="1.2"/><text x="1310.0" y="85.6" text-anchor="middle" class="sans" font-size="10.3" font-weight="700" fill="#4338CA">$0 LB · Optional HTTPS LB</text></g>
+<text x="814" y="111" class="sans" font-size="11.6" font-weight="500" fill="#475569">Google Identity Allowlist · X-Goog-Authenticated-User-Email attribution</text>
+<path d="M 618 92 L 788 92" fill="none" stroke="#2563EB" stroke-width="2.1" marker-start="url(#arrowBlue)" marker-end="url(#arrowBlue)"/>
+<g><rect x="639.0" y="81.0" width="128.0" height="22.0" rx="11.0" fill="#FFFFFF" stroke="#93C5FD" stroke-width="1.2"/><text x="703.0" y="95.7" text-anchor="middle" class="sans" font-size="10.6" font-weight="700" fill="#1D4ED8">HTTPS + WSS</text></g>
+<rect x="34" y="196" width="1412" height="456" rx="14" fill="#F8FAFC" stroke="#94A3B8" stroke-width="1.6" stroke-dasharray="7,5"/>
+<text x="1424" y="220" text-anchor="end" class="sans" font-size="11.3" font-weight="800" letter-spacing="1.0" fill="#475569">GCP SINGLE-REGION VPC  ·  ZERO-VM PLANNING (PHASE 0–2) + ON-DEMAND SANDBOX (PHASE 3)</text>
+<g filter="url(#cardShadow)">
+<rect x="56" y="236" width="648" height="398" rx="10" fill="#FFFFFF" stroke="#A5B4FC" stroke-width="1.5"/>
+<path d="M 66 236 H 694 Q 704 236 704 246 V 242.5 H 56 V 246 Q 56 236 66 236 Z" fill="#4F46E5"/>
+</g>
+<text x="78" y="268" class="sans" font-size="15.5" font-weight="800" fill="#0F172A">Cloud Run Control Plane</text>
+<g><rect x="430.0" y="252.5" width="128.0" height="21.0" rx="10.5" fill="#EEF2FF" stroke="#A5B4FC" stroke-width="1.2"/><text x="494.0" y="266.5" text-anchor="middle" class="mono" font-size="10.0" font-weight="700" fill="#4338CA">max-instances=1</text></g>
+<g><rect x="565.0" y="252.5" width="122.0" height="21.0" rx="10.5" fill="#EEF2FF" stroke="#A5B4FC" stroke-width="1.2"/><text x="626.0" y="266.5" text-anchor="middle" class="mono" font-size="10.0" font-weight="700" fill="#4338CA">2 vCPU · 4 GB</text></g>
+<text x="78" y="289" class="sans" font-size="11.7" font-weight="600" fill="#475569">Multi-Container Service · --no-cpu-throttling · --timeout=3600 · Always Reachable</text>
+<line x1="78" y1="301" x2="682" y2="301" stroke="#E2E8F0" stroke-width="1"/>
+<rect x="76" y="313" width="608" height="54" rx="8" fill="#EFF6FF" stroke="#BFDBFE" stroke-width="1.2"/>
+<text x="92" y="334" class="sans" font-size="12.3" font-weight="800" fill="#1E3A8A">Ingress Proxy Sidecar (Nginx / Caddy)</text>
+<g><rect x="557.0" y="320.0" width="114.0" height="20.0" rx="10.0" fill="#FFFFFF" stroke="#93C5FD" stroke-width="1.2"/><text x="614.0" y="333.5" text-anchor="middle" class="mono" font-size="10.0" font-weight="700" fill="#1D4ED8">Ingress :8080</text></g>
+<text x="92" y="354" class="mono" font-size="10.2" font-weight="500" fill="#1D4ED8">/* → 127.0.0.1:3000 (UI)   |   /api/* + WS Upgrade → 127.0.0.1:8000 (FastAPI)</text>
+<rect x="76" y="382" width="218" height="122" rx="8" fill="#FFFFFF" stroke="#93C5FD" stroke-width="1.3"/>
+<text x="90" y="405" class="sans" font-size="12.4" font-weight="800" fill="#0F172A">Next.js Web Studio</text>
+<g><rect x="214.0" y="391.5" width="68.0" height="19.0" rx="9.5" fill="#EFF6FF" stroke="#93C5FD" stroke-width="1.2"/><text x="248.0" y="404.4" text-anchor="middle" class="mono" font-size="9.8" font-weight="700" fill="#1D4ED8">:3000</text></g>
+<line x1="90" y1="416" x2="280" y2="416" stroke="#E2E8F0" stroke-width="1"/>
+<text x="90" y="435" class="sans" font-size="11" font-weight="500" fill="#475569">• Same-origin relative /api</text>
+<text x="90" y="454" class="sans" font-size="11" font-weight="500" fill="#475569">• Direct GCS folder uploads</text>
+<text x="90" y="473" class="sans" font-size="11" font-weight="500" fill="#475569">• HITL cards &amp; Report tabs</text>
+<text x="90" y="492" class="sans" font-size="11" font-weight="500" fill="#475569">• Auto-reconnect (?last_seq)</text>
+<rect x="308" y="382" width="376" height="122" rx="8" fill="#F5F3FF" stroke="#C4B5FD" stroke-width="1.3"/>
+<text x="322" y="405" class="sans" font-size="12.4" font-weight="800" fill="#0F172A">FastAPI &amp; LangGraph Orchestrator</text>
+<g><rect x="602.0" y="391.5" width="68.0" height="19.0" rx="9.5" fill="#FFFFFF" stroke="#A5B4FC" stroke-width="1.2"/><text x="636.0" y="404.4" text-anchor="middle" class="mono" font-size="9.8" font-weight="700" fill="#4338CA">:8000</text></g>
+<line x1="322" y1="416" x2="670" y2="416" stroke="#DDD6FE" stroke-width="1"/>
+<text x="322" y="435" class="sans" font-size="11" font-weight="600" fill="#4338CA">Planner → HITL Gate → Executor ↔ VLM Critic</text>
+<text x="322" y="454" class="sans" font-size="10.9" font-weight="500" fill="#475569">• Phase 0–2 zero-VM (SANDBOX_PROBE_ON_PLAN=false)</text>
+<text x="322" y="473" class="sans" font-size="10.9" font-weight="500" fill="#475569">• REST HITL fallback + 25s WS ping + asyncio.Lock</text>
+<text x="322" y="492" class="sans" font-size="10.9" font-weight="500" fill="#475569">• GCS List API browse + V4 Signed URLs + VM lease</text>
+<path d="M 185 367 L 185 379" fill="none" stroke="#2563EB" stroke-width="1.6" marker-end="url(#arrowBlue)"/>
+<path d="M 496 367 L 496 379" fill="none" stroke="#4F46E5" stroke-width="1.6" marker-end="url(#arrowIndigo)"/>
+<rect x="76" y="520" width="296" height="98" rx="7" fill="#FFFFFF" stroke="#C7D2FE" stroke-width="1"/><text x="88" y="538" class="sans" font-size="11.8" font-weight="700" fill="#4338CA">Writable ChromaDB + KV Docstore</text><text x="88" y="554" class="mono" font-size="9.5" font-weight="400" fill="#64748B">CHROMA_DATA_DIR (/tmp/chroma_data · 419 MB)</text>
+<text x="88" y="578" class="sans" font-size="10.7" fill="#475569">Option A: writable container layer</text>
+<text x="88" y="596" class="sans" font-size="10.7" fill="#475569">Option B: sync gs://.../rag on boot (RAM tmpfs)</text>
+<rect x="386" y="520" width="298" height="98" rx="7" fill="#FFFBEB" stroke="#FDE68A" stroke-width="1"/><text x="398" y="538" class="sans" font-size="11.8" font-weight="700" fill="#B45309">GCS FUSE Read-Only Volume</text><text x="398" y="554" class="mono" font-size="9.8" font-weight="400" fill="#64748B">/workspace/data (metadata-cache-ttl=0)</text>
+<text x="398" y="578" class="sans" font-size="10.7" fill="#475569">Phase 0–1 MNE preload=False header peeks</text>
+<text x="398" y="596" class="sans" font-size="10.7" fill="#475569">metadata_extractor · bids_inspector · explorer</text>
+<path d="M 358 504 L 358 518" fill="none" stroke="#4F46E5" stroke-width="1.5" marker-end="url(#arrowIndigo)"/>
+<path d="M 535 504 L 535 518" fill="none" stroke="#D97706" stroke-width="1.5" marker-end="url(#arrowAmber)"/>
+<g filter="url(#cardShadow)">
+<rect x="894" y="236" width="530" height="398" rx="10" fill="#FFFFFF" stroke="#99F6E4" stroke-width="1.5"/>
+<path d="M 904 236 H 1414 Q 1424 236 1424 246 V 242.5 H 894 V 246 Q 894 236 904 236 Z" fill="#0D9488"/>
+</g>
+<text x="916" y="268" class="sans" font-size="15.5" font-weight="800" fill="#0F172A">Private Compute Engine VM</text>
+<g><rect x="1281.0" y="252.5" width="126.0" height="21.0" rx="10.5" fill="#FFF1F2" stroke="#FDA4AF" stroke-width="1.2"/><text x="1344.0" y="266.6" text-anchor="middle" class="sans" font-size="10.3" font-weight="700" fill="#BE123C">No Public IP</text></g>
+<text x="916" y="289" class="sans" font-size="11.5" font-weight="600" fill="#475569">n4-highmem-8 (Hyperdisk) or e2-highmem-8 (pd-ssd) · 8 vCPU · 64 GB</text>
+<line x1="916" y1="301" x2="1402" y2="301" stroke="#E2E8F0" stroke-width="1"/>
+<rect x="914" y="313" width="490" height="84" rx="8" fill="#F0FDFA" stroke="#99F6E4" stroke-width="1.3"/>
+<text x="928" y="335" class="sans" font-size="12.4" font-weight="800" fill="#0F766E">VM Control Daemon (systemd)</text>
+<g><rect x="1248.0" y="321.0" width="144.0" height="20.0" rx="10.0" fill="#FFFFFF" stroke="#99F6E4" stroke-width="1.2"/><text x="1320.0" y="334.4" text-anchor="middle" class="mono" font-size="9.7" font-weight="700" fill="#0F766E">:8890 · Bearer Auth</text></g>
+<text x="928" y="356" class="mono" font-size="10.2" fill="#334155">GET /health · POST /stage-in (Zip-Slip &amp; size-cap safe)</text>
+<text x="928" y="376" class="mono" font-size="10.2" fill="#334155">POST /stage-out (sync + wipe) · POST /lease → auto-poweroff</text>
+<rect x="914" y="410" width="490" height="88" rx="8" fill="#FFFFFF" stroke="#5EEAD4" stroke-width="1.4"/>
+<text x="928" y="432" class="sans" font-size="12.4" font-weight="800" fill="#0F172A">Isolated Jupyter Sandbox Container</text>
+<g><rect x="1229.0" y="418.0" width="162.0" height="20.0" rx="10.0" fill="#F0FDFA" stroke="#99F6E4" stroke-width="1.2"/><text x="1310.0" y="431.3" text-anchor="middle" class="mono" font-size="9.5" font-weight="700" fill="#0F766E">:8888 · KG_AUTH_TOKEN</text></g>
+<text x="928" y="454" class="sans" font-size="11.0" fill="#475569">• Dockerfile.sandbox (non-root) · MNE-Python + pre-baked fsaverage</text>
+<text x="928" y="472" class="sans" font-size="11.0" fill="#475569">• Dedicated kernel per run_id (interrupt &amp; delete on cancel/timeout)</text>
+<text x="928" y="490" class="sans" font-size="10.7" fill="#64748B">• Headless MPLBACKEND=Agg · /mnt/data (ro) · /output/{run_id} (rw)</text>
+<rect x="914" y="508" width="490" height="36" rx="7" fill="#FFF1F2" stroke="#FDA4AF" stroke-width="1.2"/>
+<text x="1159" y="530" text-anchor="middle" class="sans" font-size="10.9" font-weight="700" fill="#BE123C">Hardening: 169.254.169.254 dropped (iptables) · Zero LLM Keys · No Internet</text>
+<rect x="914" y="554" width="490" height="64" rx="7" fill="#F8FAFC" stroke="#CBD5E1" stroke-width="1"/><text x="926" y="572" class="sans" font-size="11.8" font-weight="700" fill="#0F766E">Block Scratch Disk (/scratch)</text><text x="926" y="588" class="mono" font-size="9.7" font-weight="400" fill="#64748B">Hyperdisk Balanced (N4) or pd-ssd (E2) · /scratch/{data,output}</text>
+<text x="926" y="606" class="sans" font-size="10.5" fill="#64748B">Fast local MNE I/O · ephemeral per run (wiped cleanly after /stage-out)</text>
+<path d="M 1108 128 L 1108 160 Q 1108 168 1100 168 L 388 168 Q 380 168 380 176 L 380 232" fill="none" stroke="#4F46E5" stroke-width="2.1" marker-end="url(#arrowIndigo)"/>
+<g><rect x="611.0" y="157.0" width="266.0" height="22.0" rx="11.0" fill="#FFFFFF" stroke="#A5B4FC" stroke-width="1.2"/><text x="744.0" y="171.7" text-anchor="middle" class="sans" font-size="10.6" font-weight="700" fill="#4338CA">Authenticated Same-Origin Requests</text></g>
+<path d="M 708 355 L 890 355" fill="none" stroke="#0D9488" stroke-width="2.1" marker-start="url(#arrowTeal)" marker-end="url(#arrowTeal)"/>
+<g><rect x="715.0" y="325.5" width="168.0" height="21.0" rx="10.5" fill="#FFFFFF" stroke="#99F6E4" stroke-width="1.2"/><text x="799.0" y="339.6" text-anchor="middle" class="sans" font-size="10.4" font-weight="700" fill="#0F766E">Direct VPC Egress</text></g>
+<g><rect x="713.0" y="364.0" width="172.0" height="20.0" rx="10.0" fill="#F0FDFA" stroke="#99F6E4" stroke-width="1.2"/><text x="799.0" y="377.3" text-anchor="middle" class="mono" font-size="9.5" font-weight="700" fill="#0F766E">private-ranges-only</text></g>
+<path d="M 708 454 L 890 454" fill="none" stroke="#0D9488" stroke-width="2.1" marker-start="url(#arrowTeal)" marker-end="url(#arrowTeal)"/>
+<g><rect x="715.0" y="424.5" width="168.0" height="21.0" rx="10.5" fill="#FFFFFF" stroke="#99F6E4" stroke-width="1.2"/><text x="799.0" y="438.4" text-anchor="middle" class="mono" font-size="9.8" font-weight="700" fill="#0F766E">Private IP :8888 / :8890</text></g>
+<g><rect x="716.0" y="463.0" width="166.0" height="20.0" rx="10.0" fill="#FFFFFF" stroke="#CBD5E1" stroke-width="1.2"/><text x="799.0" y="476.4" text-anchor="middle" class="sans" font-size="9.8" font-weight="700" fill="#334155">VPC Firewall Scoped</text></g>
+<rect x="34" y="736" width="1412" height="210" rx="14" fill="#F8FAFC" stroke="#CBD5E1" stroke-width="1.5"/>
+<text x="56" y="758" class="sans" font-size="11.2" font-weight="800" letter-spacing="1.0" fill="#64748B">ALWAYS-ON PERSISTENCE &amp; APIs</text>
+<g filter="url(#cardShadow)">
+<rect x="56" y="772" width="316" height="156" rx="10" fill="#FFFFFF" stroke="#A5B4FC" stroke-width="1.5"/>
+<path d="M 66 772 H 362 Q 372 772 372 782 V 778.5 H 56 V 782 Q 56 772 66 772 Z" fill="#4F46E5"/>
+</g>
+<text x="74" y="801" class="sans" font-size="13.8" font-weight="800" fill="#0F172A">Cloud SQL (PostgreSQL)</text>
+<g><rect x="248.0" y="787.0" width="108.0" height="20.0" rx="10.0" fill="#EEF2FF" stroke="#A5B4FC" stroke-width="1.2"/><text x="302.0" y="800.4" text-anchor="middle" class="mono" font-size="9.8" font-weight="700" fill="#4338CA">Unix Socket</text></g>
+<line x1="74" y1="814" x2="354" y2="814" stroke="#E2E8F0" stroke-width="1"/>
+<text x="74" y="835" class="sans" font-size="11.2" font-weight="600" fill="#334155">db-f1-micro / db-custom-1-3840</text>
+<text x="74" y="856" class="mono" font-size="10.4" fill="#475569">runs_index (+ created_by)</text>
+<text x="74" y="876" class="sans" font-size="11" fill="#475569">Pruned LangGraph checkpoints</text>
+<text x="74" y="896" class="sans" font-size="10.8" fill="#64748B">Plot refs only (no Base64 bloat)</text>
+<g filter="url(#cardShadow)">
+<rect x="396" y="772" width="304" height="156" rx="10" fill="#FFFFFF" stroke="#CBD5E1" stroke-width="1.5"/>
+<path d="M 406 772 H 690 Q 700 772 700 782 V 778.5 H 396 V 782 Q 396 772 406 772 Z" fill="#64748B"/>
+</g>
+<text x="414" y="801" class="sans" font-size="13.8" font-weight="800" fill="#0F172A">Secrets &amp; Control APIs</text>
+<g><rect x="618.0" y="787.0" width="68.0" height="20.0" rx="10.0" fill="#F1F5F9" stroke="#CBD5E1" stroke-width="1.2"/><text x="652.0" y="800.4" text-anchor="middle" class="mono" font-size="9.8" font-weight="700" fill="#334155">IAM</text></g>
+<line x1="414" y1="814" x2="682" y2="814" stroke="#E2E8F0" stroke-width="1"/>
+<text x="414" y="835" class="sans" font-size="11.2" font-weight="600" fill="#334155">Secret Manager</text>
+<text x="414" y="854" class="sans" font-size="10.8" fill="#475569">LLM API keys · KG_AUTH_TOKEN</text>
+<text x="414" y="876" class="sans" font-size="11.2" font-weight="600" fill="#334155">Compute Engine &amp; IAM API</text>
+<text x="414" y="895" class="sans" font-size="10.8" fill="#475569">instances.start/get · signBlob</text>
+<g filter="url(#cardShadow)">
+<rect x="724" y="772" width="322" height="156" rx="10" fill="#FFFFFF" stroke="#93C5FD" stroke-width="1.5"/>
+<path d="M 734 772 H 1036 Q 1046 772 1046 782 V 778.5 H 724 V 782 Q 724 772 734 772 Z" fill="#2563EB"/>
+</g>
+<text x="742" y="801" class="sans" font-size="13.8" font-weight="800" fill="#0F172A">LLM APIs &amp; Web Search</text>
+<g><rect x="931.0" y="787.0" width="102.0" height="20.0" rx="10.0" fill="#EFF6FF" stroke="#93C5FD" stroke-width="1.2"/><text x="982.0" y="800.4" text-anchor="middle" class="sans" font-size="9.8" font-weight="700" fill="#1D4ED8">No VM NAT</text></g>
+<line x1="742" y1="814" x2="1028" y2="814" stroke="#E2E8F0" stroke-width="1"/>
+<text x="742" y="835" class="sans" font-size="11.2" font-weight="600" fill="#334155">Managed Cloud Run Egress</text>
+<text x="742" y="856" class="sans" font-size="11" fill="#475569">Gemini / Vertex AI · OpenRouter</text>
+<text x="742" y="876" class="sans" font-size="11" fill="#475569">DashScope · MiniMax · Embeddings</text>
+<text x="742" y="896" class="sans" font-size="11" fill="#475569">DuckDuckGo web_search (ddgs)</text>
+<g filter="url(#cardShadow)">
+<rect x="1070" y="772" width="354" height="156" rx="10" fill="#FFFFFF" stroke="#FCD34D" stroke-width="1.5"/>
+<path d="M 1080 772 H 1414 Q 1424 772 1424 782 V 778.5 H 1070 V 782 Q 1070 772 1080 772 Z" fill="#D97706"/>
+</g>
+<text x="1088" y="801" class="sans" font-size="13.8" font-weight="800" fill="#0F172A">Google Cloud Storage</text>
+<g><rect x="1295.0" y="787.0" width="114.0" height="20.0" rx="10.0" fill="#FFFBEB" stroke="#FCD34D" stroke-width="1.2"/><text x="1352.0" y="800.4" text-anchor="middle" class="sans" font-size="9.8" font-weight="700" fill="#B45309">Single Region</text></g>
+<line x1="1088" y1="814" x2="1406" y2="814" stroke="#E2E8F0" stroke-width="1"/>
+<text x="1088" y="835" class="mono" font-size="10.4" font-weight="600" fill="#B45309">gs://bucket/datasets/ &amp; output/</text>
+<text x="1088" y="856" class="sans" font-size="11" fill="#475569">• Browser direct V4 Signed URL uploads</text>
+<text x="1088" y="876" class="sans" font-size="11" fill="#475569">• GCS List API browse + FUSE header peeks</text>
+<text x="1088" y="896" class="sans" font-size="11" fill="#475569">• Reports, analysis_pipeline.py, plots, rag/</text>
+<path d="M 330 634 L 330 768" fill="none" stroke="#4F46E5" stroke-width="2.0" marker-start="url(#arrowIndigo)" marker-end="url(#arrowIndigo)"/>
+<g><rect x="148.0" y="683.5" width="168.0" height="21.0" rx="10.5" fill="#FFFFFF" stroke="#A5B4FC" stroke-width="1.2"/><text x="232.0" y="697.6" text-anchor="middle" class="sans" font-size="10.2" font-weight="700" fill="#4338CA">Cloud SQL Proxy Socket</text></g>
+<path d="M 518 634 L 518 768" fill="none" stroke="#475569" stroke-width="2.0" marker-end="url(#arrowSlate)"/>
+<g><rect x="426.0" y="683.5" width="184.0" height="21.0" rx="10.5" fill="#FFFFFF" stroke="#CBD5E1" stroke-width="1.2"/><text x="518.0" y="697.6" text-anchor="middle" class="sans" font-size="10.2" font-weight="700" fill="#334155">Secrets · instances.start</text></g>
+<path d="M 636 634 L 636 696 Q 636 704 644 704 L 876 704 Q 884 704 884 712 L 884 768" fill="none" stroke="#2563EB" stroke-width="2.0" marker-end="url(#arrowBlue)"/>
+<g><rect x="682.0" y="693.5" width="180.0" height="21.0" rx="10.5" fill="#FFFFFF" stroke="#93C5FD" stroke-width="1.2"/><text x="772.0" y="707.6" text-anchor="middle" class="sans" font-size="10.2" font-weight="700" fill="#1D4ED8">HTTPS LLM / ddgs Calls</text></g>
+<path d="M 678 634 L 678 664 Q 678 672 686 672 L 1094 672 Q 1102 672 1102 680 L 1102 768" fill="none" stroke="#D97706" stroke-width="1.9" marker-start="url(#arrowAmber)" marker-end="url(#arrowAmber)"/>
+<g><rect x="828.0" y="661.5" width="232.0" height="21.0" rx="10.5" fill="#FFFFFF" stroke="#FCD34D" stroke-width="1.2"/><text x="944.0" y="675.6" text-anchor="middle" class="sans" font-size="10.2" font-weight="700" fill="#B45309">Signed URLs · List API · FUSE</text></g>
+<path d="M 1264 634 L 1264 768" fill="none" stroke="#D97706" stroke-width="2.1" marker-start="url(#arrowAmber)" marker-end="url(#arrowAmber)"/>
+<g><rect x="1152.0" y="687.5" width="224.0" height="21.0" rx="10.5" fill="#FFFFFF" stroke="#FCD34D" stroke-width="1.2"/><text x="1264.0" y="701.6" text-anchor="middle" class="sans" font-size="10.4" font-weight="700" fill="#B45309">Private Google Access ($0 NAT)</text></g>
+<path d="M 56 92 L 18 92 Q 10 92 10 100 L 10 964 Q 10 972 18 972 L 1244 972 Q 1252 972 1252 964 L 1252 932" fill="none" stroke="#D97706" stroke-width="1.9" stroke-dasharray="6,4" marker-end="url(#arrowAmber)"/>
+<g><rect x="506.0" y="961.0" width="468.0" height="22.0" rx="11.0" fill="#FFFBEB" stroke="#FCD34D" stroke-width="1.2"/><text x="740.0" y="975.6" text-anchor="middle" class="sans" font-size="10.3" font-weight="700" fill="#B45309">Direct Browser Upload / Download via V4 Signed URLs (bypasses 32 MB Cloud Run cap)</text></g>
+</svg>

@@ -1,0 +1,143 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1480 1140" width="1480" height="1140">
+
+  <defs>
+    <filter id="cardShadow" x="-8%" y="-8%" width="116%" height="122%">
+      <feGaussianBlur in="SourceAlpha" stdDeviation="2.4" result="blur"/>
+      <feOffset in="blur" dx="0" dy="2" result="offsetBlur"/>
+      <feComponentTransfer in="offsetBlur" result="shadow">
+        <feFuncA type="linear" slope="0.07"/>
+      </feComponentTransfer>
+      <feMerge>
+        <feMergeNode in="shadow"/>
+        <feMergeNode in="SourceGraphic"/>
+      </feMerge>
+    </filter>
+    <marker id="arrowSlate" viewBox="0 0 10 10" refX="8.5" refY="5" markerWidth="6.5" markerHeight="6.5" orient="auto-start-reverse">
+      <path d="M 1 1.5 L 8.5 5 L 1 8.5 z" fill="#475569"/>
+    </marker>
+    <marker id="arrowBlue" viewBox="0 0 10 10" refX="8.5" refY="5" markerWidth="6.5" markerHeight="6.5" orient="auto-start-reverse">
+      <path d="M 1 1.5 L 8.5 5 L 1 8.5 z" fill="#2563EB"/>
+    </marker>
+    <marker id="arrowIndigo" viewBox="0 0 10 10" refX="8.5" refY="5" markerWidth="6.5" markerHeight="6.5" orient="auto-start-reverse">
+      <path d="M 1 1.5 L 8.5 5 L 1 8.5 z" fill="#4F46E5"/>
+    </marker>
+    <marker id="arrowTeal" viewBox="0 0 10 10" refX="8.5" refY="5" markerWidth="6.5" markerHeight="6.5" orient="auto-start-reverse">
+      <path d="M 1 1.5 L 8.5 5 L 1 8.5 z" fill="#0D9488"/>
+    </marker>
+    <marker id="arrowAmber" viewBox="0 0 10 10" refX="8.5" refY="5" markerWidth="6.5" markerHeight="6.5" orient="auto-start-reverse">
+      <path d="M 1 1.5 L 8.5 5 L 1 8.5 z" fill="#D97706"/>
+    </marker>
+    <marker id="arrowRose" viewBox="0 0 10 10" refX="8.5" refY="5" markerWidth="6.5" markerHeight="6.5" orient="auto-start-reverse">
+      <path d="M 1 1.5 L 8.5 5 L 1 8.5 z" fill="#E11D48"/>
+    </marker>
+    <style>
+      .sans { font-family: Lato, 'DejaVu Sans', 'Liberation Sans', sans-serif; }
+      .mono { font-family: 'DejaVu Sans Mono', 'Liberation Mono', monospace; }
+    </style>
+  </defs>
+
+<rect x="0" y="0" width="1480" height="1140" fill="#FFFFFF"/>
+<text x="36" y="34" class="sans" font-size="12.5" font-weight="800" letter-spacing="1.1" fill="#334155">END-TO-END REQUEST, UPLOAD, HITL &amp; ON-DEMAND VM LIFECYCLE SEQUENCE</text>
+<g><rect x="1220.0" y="18.0" width="224.0" height="22.0" rx="11.0" fill="#F0FDFA" stroke="#99F6E4" stroke-width="1.2"/><text x="1332.0" y="32.7" text-anchor="middle" class="sans" font-size="10.5" font-weight="700" fill="#0F766E">Zero VM Cost Until Plan Approval</text></g>
+<rect x="28" y="124" width="1424" height="198" rx="10" fill="#EFF6FF" fill-opacity="0.45" stroke="#BFDBFE" stroke-width="1.2"/>
+<text x="44" y="144" class="sans" font-size="10.6" font-weight="800" letter-spacing="0.9" fill="#1D4ED8">PHASE A · SIGN IN, BROWSE &amp; DIRECT UPLOAD (VM OFF · $0 COMPUTE)</text>
+<rect x="28" y="334" width="1424" height="240" rx="10" fill="#F5F3FF" fill-opacity="0.45" stroke="#DDD6FE" stroke-width="1.2"/>
+<text x="44" y="354" class="sans" font-size="10.6" font-weight="800" letter-spacing="0.9" fill="#5B21B6">PHASE 0–2 · ZERO-VM HEADER PEEK, RAG PLANNING &amp; HITL REVIEW (VM OFF · $0 COMPUTE)</text>
+<rect x="28" y="586" width="1424" height="168" rx="10" fill="#F0FDFA" fill-opacity="0.45" stroke="#99F6E4" stroke-width="1.2"/>
+<text x="44" y="606" class="sans" font-size="10.6" font-weight="800" letter-spacing="0.9" fill="#0F766E">ON-DEMAND WAKE-UP &amp; HARDENED STAGE-IN (TRIGGERED ON PLAN APPROVAL)</text>
+<rect x="28" y="766" width="1424" height="166" rx="10" fill="#F0FDFA" fill-opacity="0.45" stroke="#99F6E4" stroke-width="1.2"/>
+<text x="44" y="786" class="sans" font-size="10.6" font-weight="800" letter-spacing="0.9" fill="#0F766E">PHASE 3 · STATEFUL EXECUTION, /LEASE HEARTBEAT &amp; VLM CRITIC LOOP (UP TO MAX_RETRIES)</text>
+<rect x="28" y="944" width="1424" height="174" rx="10" fill="#FFFBEB" fill-opacity="0.45" stroke="#FDE68A" stroke-width="1.2"/>
+<text x="44" y="964" class="sans" font-size="10.6" font-weight="800" letter-spacing="0.9" fill="#B45309">PHASE 4 · KERNEL TEARDOWN, /STAGE-OUT, PERSISTENCE &amp; IDLE AUTO-POWEROFF</text>
+<line x1="128" y1="110" x2="128" y2="1106" stroke="#CBD5E1" stroke-width="1.6" stroke-dasharray="5,5"/>
+<line x1="358" y1="110" x2="358" y2="1106" stroke="#CBD5E1" stroke-width="1.6" stroke-dasharray="5,5"/>
+<line x1="620" y1="110" x2="620" y2="1106" stroke="#CBD5E1" stroke-width="1.6" stroke-dasharray="5,5"/>
+<line x1="870" y1="110" x2="870" y2="1106" stroke="#CBD5E1" stroke-width="1.6" stroke-dasharray="5,5"/>
+<line x1="1118" y1="110" x2="1118" y2="1106" stroke="#CBD5E1" stroke-width="1.6" stroke-dasharray="5,5"/>
+<line x1="1362" y1="110" x2="1362" y2="1106" stroke="#CBD5E1" stroke-width="1.6" stroke-dasharray="5,5"/>
+<g filter="url(#cardShadow)">
+<rect x="35.0" y="52" width="186" height="58" rx="8" fill="#FFFFFF" stroke="#93C5FD" stroke-width="1.5"/>
+<path d="M 43.0 52 H 213.0 Q 221.0 52 221.0 60 V 58.5 H 35.0 V 60 Q 35.0 52 43.0 52 Z" fill="#2563EB"/>
+</g>
+<text x="128" y="79" text-anchor="middle" class="sans" font-size="12.3" font-weight="800" fill="#0F172A">Researcher</text>
+<text x="128" y="97" text-anchor="middle" class="sans" font-size="11.2" font-weight="600" fill="#475569">Browser</text>
+<g filter="url(#cardShadow)">
+<rect x="265.0" y="52" width="186" height="58" rx="8" fill="#FFFFFF" stroke="#93C5FD" stroke-width="1.5"/>
+<path d="M 273.0 52 H 443.0 Q 451.0 52 451.0 60 V 58.5 H 265.0 V 60 Q 265.0 52 273.0 52 Z" fill="#2563EB"/>
+</g>
+<text x="358" y="79" text-anchor="middle" class="sans" font-size="12.3" font-weight="800" fill="#0F172A">Direct Cloud</text>
+<text x="358" y="97" text-anchor="middle" class="sans" font-size="11.2" font-weight="600" fill="#475569">IAP (--iap)</text>
+<g filter="url(#cardShadow)">
+<rect x="527.0" y="52" width="186" height="58" rx="8" fill="#FFFFFF" stroke="#A5B4FC" stroke-width="1.5"/>
+<path d="M 535.0 52 H 705.0 Q 713.0 52 713.0 60 V 58.5 H 527.0 V 60 Q 527.0 52 535.0 52 Z" fill="#4F46E5"/>
+</g>
+<text x="620" y="79" text-anchor="middle" class="sans" font-size="12.3" font-weight="800" fill="#0F172A">Cloud Run</text>
+<text x="620" y="97" text-anchor="middle" class="sans" font-size="11.2" font-weight="600" fill="#475569">Control Plane</text>
+<g filter="url(#cardShadow)">
+<rect x="777.0" y="52" width="186" height="58" rx="8" fill="#FFFFFF" stroke="#CBD5E1" stroke-width="1.5"/>
+<path d="M 785.0 52 H 955.0 Q 963.0 52 963.0 60 V 58.5 H 777.0 V 60 Q 777.0 52 785.0 52 Z" fill="#64748B"/>
+</g>
+<text x="870" y="79" text-anchor="middle" class="sans" font-size="12.3" font-weight="800" fill="#0F172A">Cloud SQL</text>
+<text x="870" y="97" text-anchor="middle" class="sans" font-size="11.2" font-weight="600" fill="#475569">(PostgreSQL)</text>
+<g filter="url(#cardShadow)">
+<rect x="1025.0" y="52" width="186" height="58" rx="8" fill="#FFFFFF" stroke="#FCD34D" stroke-width="1.5"/>
+<path d="M 1033.0 52 H 1203.0 Q 1211.0 52 1211.0 60 V 58.5 H 1025.0 V 60 Q 1025.0 52 1033.0 52 Z" fill="#D97706"/>
+</g>
+<text x="1118" y="79" text-anchor="middle" class="sans" font-size="12.3" font-weight="800" fill="#0F172A">GCS Bucket</text>
+<text x="1118" y="97" text-anchor="middle" class="sans" font-size="11.2" font-weight="600" fill="#475569">(datasets/output)</text>
+<g filter="url(#cardShadow)">
+<rect x="1269.0" y="52" width="186" height="58" rx="8" fill="#FFFFFF" stroke="#99F6E4" stroke-width="1.5"/>
+<path d="M 1277.0 52 H 1447.0 Q 1455.0 52 1455.0 60 V 58.5 H 1269.0 V 60 Q 1269.0 52 1277.0 52 Z" fill="#0D9488"/>
+</g>
+<text x="1362" y="79" text-anchor="middle" class="sans" font-size="12.3" font-weight="800" fill="#0F172A">Private GCE</text>
+<text x="1362" y="97" text-anchor="middle" class="sans" font-size="11.2" font-weight="600" fill="#475569">highmem-8 VM</text>
+<path d="M 132 176 L 352 176" fill="none" stroke="#2563EB" stroke-width="1.8" marker-end="url(#arrowBlue)"/>
+<g><rect x="145.0" y="153.5" width="196.0" height="19.0" rx="9.5" fill="#FFFFFF" stroke="#93C5FD" stroke-width="1.2"/><text x="243.0" y="166.5" text-anchor="middle" class="sans" font-size="10.1" font-weight="700" fill="#1D4ED8">1. Open studio &amp; Google sign-in</text></g>
+<path d="M 362 208 L 614 208" fill="none" stroke="#2563EB" stroke-width="1.8" marker-end="url(#arrowBlue)"/>
+<g><rect x="387.0" y="185.5" width="204.0" height="19.0" rx="9.5" fill="#FFFFFF" stroke="#93C5FD" stroke-width="1.2"/><text x="489.0" y="198.5" text-anchor="middle" class="sans" font-size="10.1" font-weight="700" fill="#1D4ED8">2. Forward + User-Email header</text></g>
+<path d="M 624 240 L 864 240" fill="none" stroke="#475569" stroke-width="1.8" marker-end="url(#arrowSlate)"/>
+<g><rect x="644.0" y="217.5" width="202.0" height="19.0" rx="9.5" fill="#FFFFFF" stroke="#CBD5E1" stroke-width="1.2"/><text x="745.0" y="230.5" text-anchor="middle" class="sans" font-size="10.1" font-weight="700" fill="#334155">3. Query past runs &amp; summaries</text></g>
+<path d="M 624 272 L 1112 272" fill="none" stroke="#D97706" stroke-width="1.8" marker-end="url(#arrowAmber)"/>
+<g><rect x="710.0" y="249.5" width="318.0" height="19.0" rx="9.5" fill="#FFFFFF" stroke="#FCD34D" stroke-width="1.2"/><text x="869.0" y="262.5" text-anchor="middle" class="sans" font-size="10.1" font-weight="700" fill="#B45309">4. GCS List API (/api/data/browse) + sign V4 URLs</text></g>
+<path d="M 132 306 L 1112 306" fill="none" stroke="#D97706" stroke-width="1.8" marker-end="url(#arrowAmber)"/>
+<g><rect x="377.0" y="283.5" width="492.0" height="19.0" rx="9.5" fill="#FFFFFF" stroke="#FCD34D" stroke-width="1.2"/><text x="623.0" y="296.5" text-anchor="middle" class="sans" font-size="10.1" font-weight="700" fill="#B45309">5. Direct browser upload (.fif / .vhdr+.vmrk+.eeg / BIDS tree) via V4 Signed URLs</text></g>
+<path d="M 132 384 L 614 384" fill="none" stroke="#4F46E5" stroke-width="1.8" marker-end="url(#arrowIndigo)"/>
+<g><rect x="203.0" y="361.5" width="342.0" height="19.0" rx="9.5" fill="#FFFFFF" stroke="#A5B4FC" stroke-width="1.2"/><text x="374.0" y="374.5" text-anchor="middle" class="sans" font-size="10.1" font-weight="700" fill="#4338CA">6. POST /api/runs (data_path, directive, name, ref_run)</text></g>
+<path d="M 624 418 L 864 418" fill="none" stroke="#475569" stroke-width="1.8" marker-end="url(#arrowSlate)"/>
+<g><rect x="599.0" y="395.5" width="292.0" height="19.0" rx="9.5" fill="#FFFFFF" stroke="#CBD5E1" stroke-width="1.2"/><text x="745.0" y="408.5" text-anchor="middle" class="sans" font-size="10.1" font-weight="700" fill="#334155">7. INSERT runs_index (status=ingest, created_by)</text></g>
+<path d="M 624 452 L 1112 452" fill="none" stroke="#D97706" stroke-width="1.8" marker-end="url(#arrowAmber)"/>
+<g><rect x="676.0" y="429.5" width="386.0" height="19.0" rx="9.5" fill="#FFFFFF" stroke="#FCD34D" stroke-width="1.2"/><text x="869.0" y="442.5" text-anchor="middle" class="sans" font-size="10.1" font-weight="700" fill="#B45309">8. Phase 0: MNE preload=False header peeks over GCS FUSE (ro)</text></g>
+<rect x="478" y="466" width="284" height="30" rx="7" fill="#FFFFFF" stroke="#A5B4FC" stroke-width="1.3"/>
+<text x="620" y="485" text-anchor="middle" class="sans" font-size="10.8" font-weight="700" fill="#4338CA">9. Phase 1 Planner + ChromaDB (no VM probe)</text>
+<path d="M 616 526 L 134 526" fill="none" stroke="#4F46E5" stroke-width="1.8" stroke-dasharray="6,4" marker-end="url(#arrowIndigo)"/>
+<g><rect x="208.0" y="503.5" width="332.0" height="19.0" rx="9.5" fill="#FFFFFF" stroke="#A5B4FC" stroke-width="1.2"/><text x="374.0" y="516.5" text-anchor="middle" class="sans" font-size="10.1" font-weight="700" fill="#4338CA">10. WS: plan_ready + hitl_required (25s ping keepalive)</text></g>
+<path d="M 132 560 L 614 560" fill="none" stroke="#2563EB" stroke-width="1.8" marker-end="url(#arrowBlue)"/>
+<g><rect x="189.0" y="537.5" width="370.0" height="19.0" rx="9.5" fill="#FFFFFF" stroke="#93C5FD" stroke-width="1.2"/><text x="374.0" y="550.5" text-anchor="middle" class="sans" font-size="10.1" font-weight="700" fill="#1D4ED8">11. Approve / Revise / Reject (WS or POST /api/runs/{id}/hitl)</text></g>
+<path d="M 624 636 L 1356 636" fill="none" stroke="#0D9488" stroke-width="1.8" marker-end="url(#arrowTeal)"/>
+<g><rect x="773.0" y="613.5" width="436.0" height="19.0" rx="9.5" fill="#FFFFFF" stroke="#99F6E4" stroke-width="1.2"/><text x="991.0" y="626.5" text-anchor="middle" class="sans" font-size="10.1" font-weight="700" fill="#0F766E">12. Check state (wait if STOPPING) → GCE instances.start (~35–50s boot)</text></g>
+<path d="M 624 670 L 1356 670" fill="none" stroke="#0D9488" stroke-width="1.8" marker-end="url(#arrowTeal)"/>
+<g><rect x="809.0" y="647.5" width="364.0" height="19.0" rx="9.5" fill="#FFFFFF" stroke="#99F6E4" stroke-width="1.2"/><text x="991.0" y="660.5" text-anchor="middle" class="sans" font-size="10.1" font-weight="700" fill="#0F766E">13. Poll GET :8890/health over Direct VPC Egress until ready</text></g>
+<path d="M 624 704 L 1356 704" fill="none" stroke="#0D9488" stroke-width="1.8" marker-end="url(#arrowTeal)"/>
+<g><rect x="789.0" y="681.5" width="404.0" height="19.0" rx="9.5" fill="#FFFFFF" stroke="#99F6E4" stroke-width="1.2"/><text x="991.0" y="694.5" text-anchor="middle" class="sans" font-size="10.1" font-weight="700" fill="#0F766E">14. POST :8890/stage-in (selected dataset + create /output/{run_id})</text></g>
+<path d="M 1358 738 L 1124 738" fill="none" stroke="#D97706" stroke-width="1.8" stroke-dasharray="6,4" marker-end="url(#arrowAmber)"/>
+<g><rect x="1058.0" y="715.5" width="364.0" height="19.0" rx="9.5" fill="#FFFFFF" stroke="#FCD34D" stroke-width="1.2"/><text x="1240.0" y="728.5" text-anchor="middle" class="sans" font-size="10.1" font-weight="700" fill="#B45309">15. Parallel pull dataset (Private Google Access · $0 NAT)</text></g>
+<path d="M 624 816 L 1356 816" fill="none" stroke="#0D9488" stroke-width="1.8" marker-end="url(#arrowTeal)"/>
+<g><rect x="763.0" y="793.5" width="456.0" height="19.0" rx="9.5" fill="#FFFFFF" stroke="#99F6E4" stroke-width="1.2"/><text x="991.0" y="806.5" text-anchor="middle" class="sans" font-size="10.1" font-weight="700" fill="#0F766E">16. Create per-run kernel &amp; exec MNE cells over WS :8888 (KG_AUTH_TOKEN)</text></g>
+<path d="M 1358 850 L 626 850" fill="none" stroke="#0D9488" stroke-width="1.8" stroke-dasharray="6,4" marker-end="url(#arrowTeal)"/>
+<g><rect x="807.0" y="827.5" width="368.0" height="19.0" rx="9.5" fill="#FFFFFF" stroke="#99F6E4" stroke-width="1.2"/><text x="991.0" y="840.5" text-anchor="middle" class="sans" font-size="10.1" font-weight="700" fill="#0F766E">17. Stream stdout + Base64 plots + refresh POST :8890/lease</text></g>
+<path d="M 624 884 L 1112 884" fill="none" stroke="#D97706" stroke-width="1.8" marker-end="url(#arrowAmber)"/>
+<g><rect x="667.0" y="861.5" width="404.0" height="19.0" rx="9.5" fill="#FFFFFF" stroke="#FCD34D" stroke-width="1.2"/><text x="869.0" y="874.5" text-anchor="middle" class="sans" font-size="10.1" font-weight="700" fill="#B45309">18. Persist plot_*.png to GCS (avoid checkpoint/RAM Base64 bloat)</text></g>
+<path d="M 616 918 L 134 918" fill="none" stroke="#4F46E5" stroke-width="1.8" stroke-dasharray="6,4" marker-end="url(#arrowIndigo)"/>
+<g><rect x="136.0" y="895.5" width="476.0" height="19.0" rx="9.5" fill="#FFFFFF" stroke="#A5B4FC" stroke-width="1.2"/><text x="374.0" y="908.5" text-anchor="middle" class="sans" font-size="10.1" font-weight="700" fill="#4338CA">19. Stream code_block + plot URLs + VLM critic_verdict (retry up to max_retries)</text></g>
+<path d="M 624 994 L 1356 994" fill="none" stroke="#0D9488" stroke-width="1.8" marker-end="url(#arrowTeal)"/>
+<g><rect x="783.0" y="971.5" width="416.0" height="19.0" rx="9.5" fill="#FFFFFF" stroke="#99F6E4" stroke-width="1.2"/><text x="991.0" y="984.5" text-anchor="middle" class="sans" font-size="10.1" font-weight="700" fill="#0F766E">20. Delete run kernel (:8888) + POST :8890/stage-out &amp; wipe scratch</text></g>
+<path d="M 1358 1028 L 1124 1028" fill="none" stroke="#D97706" stroke-width="1.8" marker-end="url(#arrowAmber)"/>
+<g><rect x="1036.0" y="1005.5" width="392.0" height="19.0" rx="9.5" fill="#FFFFFF" stroke="#FCD34D" stroke-width="1.2"/><text x="1232.0" y="1018.5" text-anchor="middle" class="sans" font-size="10.1" font-weight="700" fill="#B45309">21. Sync /scratch/output/{run_id}/ → gs://bucket/output/{run_id}/</text></g>
+<path d="M 624 1060 L 1112 1060" fill="none" stroke="#D97706" stroke-width="1.8" marker-end="url(#arrowAmber)"/>
+<g><rect x="671.0" y="1037.5" width="396.0" height="19.0" rx="9.5" fill="#FFFFFF" stroke="#FCD34D" stroke-width="1.2"/><text x="869.0" y="1050.5" text-anchor="middle" class="sans" font-size="10.1" font-weight="700" fill="#B45309">22. Write final_report.md, analysis_pipeline.py, run_memory.json</text></g>
+<path d="M 624 1094 L 864 1094" fill="none" stroke="#475569" stroke-width="1.8" marker-end="url(#arrowSlate)"/>
+<g><rect x="603.0" y="1071.5" width="284.0" height="19.0" rx="9.5" fill="#FFFFFF" stroke="#CBD5E1" stroke-width="1.2"/><text x="745.0" y="1084.5" text-anchor="middle" class="sans" font-size="10.1" font-weight="700" fill="#334155">23. Update status/summary &amp; prune checkpoints</text></g>
+<path d="M 616 1094 L 134 1094" fill="none" stroke="#4F46E5" stroke-width="1.8" stroke-dasharray="6,4" marker-end="url(#arrowIndigo)"/>
+<g><rect x="302.0" y="1071.5" width="144.0" height="19.0" rx="9.5" fill="#FFFFFF" stroke="#A5B4FC" stroke-width="1.2"/><text x="374.0" y="1084.5" text-anchor="middle" class="sans" font-size="10.1" font-weight="700" fill="#4338CA">24. WS: completed</text></g>
+<g><rect x="1237.0" y="1083.0" width="214.0" height="22.0" rx="11.0" fill="#FFF1F2" stroke="#FDA4AF" stroke-width="1.2"/><text x="1344.0" y="1097.6" text-anchor="middle" class="sans" font-size="10.3" font-weight="700" fill="#BE123C">Idle lease expires → poweroff</text></g>
+</svg>

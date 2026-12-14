@@ -51,7 +51,7 @@
 <g><rect x="1176.0" y="76.0" width="104.0" height="22.0" rx="11.0" fill="#F1F5F9" stroke="#CBD5E1" stroke-width="1.2"/><text x="1228.0" y="90.9" text-anchor="middle" class="mono" font-size="11.2" font-weight="700" fill="#334155">eeg-agent</text></g>
 <text x="940" y="116" class="sans" font-size="12.3" font-weight="500" fill="#475569">Interactive shell HITL workflow (local workstation)</text>
 <rect x="36" y="210" width="1288" height="352" rx="14" fill="#F8FAFC" stroke="#94A3B8" stroke-width="1.6" stroke-dasharray="7,5"/>
-<text x="1300" y="236" text-anchor="end" class="sans" font-size="11.5" font-weight="800" letter-spacing="1.1" fill="#475569">CONTAINERIZED SERVICES  ·  DOCKER COMPOSE NETWORK</text>
+<text x="895" y="236" text-anchor="middle" class="sans" font-size="11.5" font-weight="800" letter-spacing="1.1" fill="#475569">CONTAINERIZED SERVICES  ·  DOCKER COMPOSE NETWORK</text>
 <g filter="url(#cardShadow)">
 <rect x="60" y="252" width="280" height="290" rx="10" fill="#FFFFFF" stroke="#93C5FD" stroke-width="1.5"/>
 <path d="M 70 252 H 330 Q 340 252 340 262 V 258.5 H 60 V 262 Q 60 252 70 252 Z" fill="#2563EB"/>
@@ -136,7 +136,7 @@
 <text x="360" y="741" class="mono" font-size="13.5" font-weight="700" fill="#0F172A">./chroma_data</text>
 <g><rect x="534.0" y="726.0" width="44.0" height="20.0" rx="10.0" fill="#EEF2FF" stroke="#C7D2FE" stroke-width="1.2"/><text x="556.0" y="739.7" text-anchor="middle" class="mono" font-size="10.5" font-weight="700" fill="#4338CA">rw</text></g>
 <text x="360" y="763" class="sans" font-size="12" font-weight="700" fill="#334155">ChromaDB &amp; Docstore</text>
-<text x="360" y="783" class="sans" font-size="11.2" font-weight="400" fill="#64748B">Vector collections + parent KV docs</text>
+<text x="360" y="783" class="sans" font-size="10.8" font-weight="400" fill="#64748B">Vectors + KV docs · ./rag_docs (ro)</text>
 <rect x="642" y="678" width="658" height="144" rx="10" fill="#FFFFFF" stroke="#CBD5E1" stroke-width="1.3"/>
 <text x="662" y="701" class="sans" font-size="12" font-weight="700" fill="#334155">Shared Workspace Volumes (Mounted in both backend &amp; sandbox)</text>
 <g>
@@ -154,11 +154,13 @@
 <text x="998" y="741" class="mono" font-size="13.5" font-weight="700" fill="#0F172A">./output</text>
 <g><rect x="1150.0" y="726.0" width="116.0" height="20.0" rx="10.0" fill="#F0FDFA" stroke="#99F6E4" stroke-width="1.2"/><text x="1208.0" y="739.7" text-anchor="middle" class="mono" font-size="10.5" font-weight="700" fill="#0F766E">rw (read-write)</text></g>
 <text x="998" y="763" class="sans" font-size="12" font-weight="700" fill="#334155">Run Outputs &amp; Artifacts</text>
-<text x="998" y="783" class="mono" font-size="10.8" font-weight="400" fill="#64748B">final_report.md · pipeline.py · plot_*.png</text>
+<text x="998" y="783" class="mono" font-size="10.0" font-weight="400" fill="#64748B">final_report.md · analysis_pipeline.py · plots</text>
 <path d="M 200.0 136.0 L 200.0 248.0" fill="none" stroke="#2563EB" stroke-width="2" marker-start="url(#arrowBlue)" marker-end="url(#arrowBlue)"/>
-<g><rect x="102.0" y="166.5" width="196.0" height="23.0" rx="11.5" fill="#FFFFFF" stroke="#93C5FD" stroke-width="1.2"/><text x="200.0" y="182.0" text-anchor="middle" class="sans" font-size="11.5" font-weight="700" fill="#1D4ED8">HTTP / WebSockets (:3000)</text></g>
+<g><rect x="138.0" y="166.5" width="124.0" height="23.0" rx="11.5" fill="#FFFFFF" stroke="#93C5FD" stroke-width="1.2"/><text x="200.0" y="182.0" text-anchor="middle" class="sans" font-size="11.5" font-weight="700" fill="#1D4ED8">HTTP (:3000)</text></g>
 <path d="M 632.0 136.0 L 632.0 248.0" fill="none" stroke="#4F46E5" stroke-width="2" marker-start="url(#arrowIndigo)" marker-end="url(#arrowIndigo)"/>
 <g><rect x="522.0" y="166.5" width="220.0" height="23.0" rx="11.5" fill="#FFFFFF" stroke="#A5B4FC" stroke-width="1.2"/><text x="632.0" y="182.0" text-anchor="middle" class="sans" font-size="11.5" font-weight="700" fill="#4338CA">REST API &amp; WebSockets (:8000)</text></g>
+<path d="M 1168.0 136.0 L 1168.0 248.0" fill="none" stroke="#475569" stroke-width="1.9" stroke-dasharray="5,4" marker-start="url(#arrowSlate)" marker-end="url(#arrowSlate)"/>
+<g><rect x="1062.0" y="166.5" width="212.0" height="23.0" rx="11.5" fill="#FFFFFF" stroke="#CBD5E1" stroke-width="1.2"/><text x="1168.0" y="182.0" text-anchor="middle" class="sans" font-size="11.2" font-weight="700" fill="#334155">Host Graph · Sandbox (:8888)</text></g>
 <path d="M 898.0 397.0 L 1032.0 397.0" fill="none" stroke="#0D9488" stroke-width="2.2" marker-start="url(#arrowTeal)" marker-end="url(#arrowTeal)"/>
 <g><rect x="917.0" y="355.0" width="96.0" height="22.0" rx="11.0" fill="#FFFFFF" stroke="#99F6E4" stroke-width="1.2"/><text x="965.0" y="369.9" text-anchor="middle" class="sans" font-size="11" font-weight="700" fill="#0F766E">REST / WS</text></g>
 <g><rect x="917.0" y="417.0" width="96.0" height="22.0" rx="11.0" fill="#F0FDFA" stroke="#99F6E4" stroke-width="1.2"/><text x="965.0" y="431.9" text-anchor="middle" class="mono" font-size="11" font-weight="700" fill="#0F766E">Port :8888</text></g>

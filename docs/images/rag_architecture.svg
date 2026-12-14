@@ -84,7 +84,7 @@
 <rect x="56" y="538" width="144" height="88" rx="8" fill="#FFFFFF" stroke="#99F6E4" stroke-width="1.5"/>
 <path d="M 64 538 H 192 Q 200 538 200 546 V 544.5 H 56 V 546 Q 56 538 64 538 Z" fill="#0D9488"/>
 </g>
-<text x="128.0" y="566" text-anchor="middle" class="sans" font-size="12.5" font-weight="800" fill="#0F172A">API Docs (TXT/MD)</text><text x="128.0" y="586" text-anchor="middle" class="sans" font-size="11" font-weight="500" fill="#475569">TextLoader</text><text x="128.0" y="603" text-anchor="middle" class="sans" font-size="10.8" font-weight="400" fill="#64748B">Classes &amp; signatures</text>
+<text x="128.0" y="566" text-anchor="middle" class="sans" font-size="12.5" font-weight="800" fill="#0F172A">API Docs (TXT/MD)</text><text x="128.0" y="586" text-anchor="middle" class="sans" font-size="11" font-weight="500" fill="#475569">UTF-8 File Loader</text><text x="128.0" y="603" text-anchor="middle" class="sans" font-size="10.8" font-weight="400" fill="#64748B">Classes &amp; signatures</text>
 <g>
 <rect x="222" y="538" width="154" height="88" rx="8" fill="#FFFFFF" stroke="#99F6E4" stroke-width="1.5"/>
 <path d="M 230 538 H 368 Q 376 538 376 546 V 544.5 H 222 V 546 Q 222 538 230 538 Z" fill="#0D9488"/>
@@ -188,8 +188,8 @@
 <line x1="1260" y1="384" x2="1382" y2="384" stroke="#E2E8F0" stroke-width="1"/>
 <text x="1321" y="402" text-anchor="middle" class="sans" font-size="10.8" font-weight="500" fill="#475569">Returned to Agent &amp;</text>
 <text x="1321" y="419" text-anchor="middle" class="mono" font-size="10.3" font-weight="600" fill="#1D4ED8">logged in rag_history</text>
-<path d="M 848.0 168.0 L 1313.0 168.0 Q 1321.0 168.0 1321.0 176.0 L 1321.0 314.0" fill="none" stroke="#4F46E5" stroke-width="2.1" marker-end="url(#arrowIndigo)"/>
-<g><rect x="974.0" y="156.5" width="242.0" height="23.0" rx="11.5" fill="#FFFFFF" stroke="#A5B4FC" stroke-width="1.2"/><text x="1095.0" y="171.8" text-anchor="middle" class="sans" font-size="11" font-weight="700" fill="#4338CA">Return Excerpts + Global Summaries</text></g>
+<path d="M 848.0 190.0 L 1313.0 190.0 Q 1321.0 190.0 1321.0 198.0 L 1321.0 314.0" fill="none" stroke="#4F46E5" stroke-width="2.1" marker-end="url(#arrowIndigo)"/>
+<g><rect x="974.0" y="178.5" width="242.0" height="23.0" rx="11.5" fill="#FFFFFF" stroke="#A5B4FC" stroke-width="1.2"/><text x="1095.0" y="193.8" text-anchor="middle" class="sans" font-size="11" font-weight="700" fill="#4338CA">Return Excerpts + Global Summaries</text></g>
 <path d="M 848.0 672.0 L 1313.0 672.0 Q 1321.0 672.0 1321.0 664.0 L 1321.0 440.0" fill="none" stroke="#D97706" stroke-width="2.1" marker-end="url(#arrowAmber)"/>
 <g><rect x="955.0" y="660.5" width="280.0" height="23.0" rx="11.5" fill="#FFFFFF" stroke="#FCD34D" stroke-width="1.2"/><text x="1095.0" y="675.9" text-anchor="middle" class="sans" font-size="11" font-weight="700" fill="#B45309">Return Top 3 Full Parent Docs (2,000 chars)</text></g>
 </svg>
