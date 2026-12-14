@@ -34,5 +34,12 @@ EXPOSE 8000
 # Set environment variables
 ENV PYTHONUNBUFFERED=1
 
-# Command to run the FastAPI app
-CMD ["uvicorn", "src.web.server:app", "--host", "0.0.0.0", "--port", "8000"]
+# Run as non-root user so bind-mounted host outputs and logs remain host-writable
+RUN mkdir -p /workspace/data /workspace/output /workspace/logs /workspace/chroma_data \
+    && useradd -m -u 1000 -s /bin/bash appuser \
+    && chown -R appuser:appuser /workspace
+
+USER appuser
+
+# Command to run the FastAPI app with 25s WebSocket keepalives
+CMD ["uvicorn", "src.web.server:app", "--host", "0.0.0.0", "--port", "8000", "--ws-ping-interval", "25", "--ws-ping-timeout", "25"]

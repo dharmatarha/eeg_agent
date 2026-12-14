@@ -1247,6 +1247,87 @@ class TestBackgroundExecution:
 
         assert client.post(f"/api/runs/{run_id}/hitl", json={"decision": "approve"}).status_code == 404
 
+    def test_hitl_atomic_double_submit_and_ws_validation_and_inactive_code(self, client):
+        """Double HITL submit returns 409; WS feedback=null is safe; inactive WS includes run_not_active."""
+        from src.web.server import RunPhase
+
+        with client.websocket_connect("/api/runs/missing_run_123/stream") as ws:
+            err = ws.receive_json()
+            assert err["type"] == "error"
+            assert err["code"] == "run_not_active"
+
+        run_id = "run_hitl_atomic_1"
+        hitl_ev = asyncio.Event()
+        with patch(
+            "src.web.server.active_run",
+            {
+                "run_id": run_id,
+                "phase": RunPhase.AWAITING_HITL,
+                "task": MagicMock(),
+                "event_log": [],
+                "event_seq": 0,
+                "websockets": set(),
+                "hitl_event": hitl_ev,
+                "hitl_decision": None,
+            },
+        ) as active_mock:
+            first = client.post(f"/api/runs/{run_id}/hitl", json={"decision": "approve"})
+            second = client.post(f"/api/runs/{run_id}/hitl", json={"decision": "reject"})
+            assert first.status_code == 200
+            assert second.status_code == 409
+            assert active_mock["hitl_decision"]["decision"] == "approve"
+            assert active_mock["phase"] == RunPhase.EXECUTING
+
+        hitl_ev2 = asyncio.Event()
+        with patch(
+            "src.web.server.active_run",
+            {
+                "run_id": run_id,
+                "phase": RunPhase.AWAITING_HITL,
+                "task": MagicMock(),
+                "event_log": [],
+                "event_seq": 0,
+                "websockets": set(),
+                "hitl_event": hitl_ev2,
+                "hitl_decision": None,
+            },
+        ) as active_mock2:
+            with client.websocket_connect(f"/api/runs/{run_id}/stream") as ws:
+                ws.send_json({"type": "hitl_response", "decision": "bogus"})
+                ws_err = ws.receive_json()
+                assert ws_err["type"] == "error"
+                assert not hitl_ev2.is_set()
+
+                ws.send_json({"type": "hitl_response", "decision": "approve", "feedback": None})
+                ws.send_json({"type": "cancel"})
+                cancelled = ws.receive_json()
+                assert cancelled["type"] == "cancelled"
+                assert active_mock2["hitl_decision"] == {
+                    "type": "hitl_response",
+                    "decision": "approve",
+                    "feedback": "",
+                }
+
+    @pytest.mark.asyncio
+    async def test_broadcast_to_run_bounds_plot_event_log_memory(self, monkeypatch):
+        """Oldest plot events are evicted above MAX_EVENT_LOG_PLOT_BYTES while non-plot events remain."""
+        import src.web.server as server
+
+        monkeypatch.setattr(server, "MAX_EVENT_LOG_PLOT_BYTES", 10)
+        run = {"event_log": [], "event_seq": 0, "websockets": set()}
+
+        await server._broadcast_to_run(run, {"type": "status", "phase": "executor", "message": "go"})
+        await server._broadcast_to_run(run, {"type": "plot", "index": 0, "base64": "AAAAAA"})  # 6 bytes
+        await server._broadcast_to_run(run, {"type": "code_block", "index": 0, "code": "x=1", "logs": "", "error": False})
+        await server._broadcast_to_run(run, {"type": "plot", "index": 1, "base64": "BBBBBB"})  # 6 bytes -> evicts plot 0
+
+        types_and_indices = [(ev["type"], ev.get("index")) for ev in run["event_log"]]
+        assert types_and_indices == [
+            ("status", None),
+            ("code_block", 0),
+            ("plot", 1),
+        ]
+
 
 
 class TestAgentProgressCallbackHandler:

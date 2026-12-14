@@ -113,7 +113,7 @@ def dataset_explorer(action: str, path: str, pattern: str = None, max_bytes: int
                     if fnmatch.fnmatch(f, pattern):
                         eeg_files.append(os.path.join(root, f))
                 else:
-                    if f.endswith(extensions):
+                    if f.lower().endswith(extensions):
                         eeg_files.append(os.path.join(root, f))
                         
         eeg_files = sorted(eeg_files)

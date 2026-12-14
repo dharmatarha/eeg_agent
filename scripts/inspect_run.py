@@ -49,6 +49,7 @@ def main():
         sys.exit(1)
         
     conn = sqlite3.connect(args.db_path)
+    conn.execute("PRAGMA busy_timeout = 5000")
     try:
         saver = SqliteSaver(conn)
 

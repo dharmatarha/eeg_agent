@@ -148,3 +148,22 @@ def test_metadata_extractor_blocks_arbitrary_paths(tmp_path, monkeypatch):
         assert "error" in res
         assert "Access denied" in res["error"]
 
+
+@patch("mne.io.read_raw")
+def test_metadata_extractor_reports_container_path_not_host_path(mock_read_raw, tmp_path, monkeypatch):
+    monkeypatch.setenv("EEG_DATA_DIR", str(tmp_path))
+    eeg_file = tmp_path / "study" / "subj_01.fif"
+    eeg_file.parent.mkdir(parents=True)
+    eeg_file.write_bytes(b"fake")
+
+    mock_raw = MagicMock()
+    mock_raw.ch_names = ["Cz"]
+    mock_raw.info = {"sfreq": 250.0}
+    mock_raw.annotations = None
+    mock_read_raw.return_value = mock_raw
+
+    res = json.loads(metadata_extractor.invoke({"file_path": str(eeg_file)}))
+    assert res["file_path"] == "/mnt/data/study/subj_01.fif"
+    assert res["file_format"] == ".FIF"
+    mock_raw.close.assert_called_once()
+

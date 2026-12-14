@@ -59,8 +59,8 @@ try:
     print("-------------------------\\n")
     print("GPU verification: SUCCESS")
 except Exception as e:
-    print("nvidia-smi not available or failed:", str(e))
-    print("GPU verification: FAILED")
+    print("nvidia-smi not available:", str(e))
+    print("GPU availability: not detected (CPU-only sandbox)")
 """
     result_str = stateful_jupyter_exec.invoke(code)
     try:

@@ -389,3 +389,28 @@ def test_busy_timeout_and_prune_all_stale_checkpoints(temp_db_path):
         assert len(conn.execute("SELECT checkpoint_id FROM checkpoints WHERE thread_id = 'active_run'").fetchall()) == 2
     finally:
         conn.close()
+
+
+def test_sync_past_runs_handles_duplicate_names_gracefully(temp_db_path, tmp_path):
+    """Verify sync_past_runs falls back to name=None instead of dropping a conflicting-name run."""
+    init_db(temp_db_path)
+    output_dir = tmp_path / "output"
+    for tid in ("run_dup_1", "run_dup_2"):
+        rdir = output_dir / tid
+        rdir.mkdir(parents=True)
+        (rdir / "run_memory.json").write_text(
+            json.dumps({
+                "thread_id": tid,
+                "timestamp": f"2026-12-14T10:00:0{tid[-1]}",
+                "user_directive": f"Dir {tid}",
+                "is_approved": True,
+                "data_path": "/mnt/data/sample.fif",
+                "name": "shared-name",
+            })
+        )
+
+    sync_past_runs(temp_db_path, str(output_dir))
+    runs = {r["run_id"]: r for r in list_runs(temp_db_path)}
+    assert set(runs.keys()) == {"run_dup_1", "run_dup_2"}
+    names = sorted(r["name"] or "" for r in runs.values())
+    assert names == ["", "shared-name"]

@@ -147,20 +147,26 @@ def _should_probe_sandbox_on_plan() -> bool:
     return True if val is None else bool(val)
 
 
-def _get_sandbox_runtime_info() -> dict | None:
-    """Best-effort live probe of sandbox environment outside unit tests."""
+def _get_sandbox_runtime_info(cache_only: bool = False) -> dict | None:
+    """Best-effort live or cached probe of sandbox environment outside unit tests."""
     from src import config as app_config
 
     if app_config.is_testing:
         return None
     try:
-        from src.tools.jupyter_exec import probe_sandbox_environment
+        from src.tools.jupyter_exec import (
+            get_cached_sandbox_runtime_info,
+            probe_sandbox_environment,
+        )
 
-        info = probe_sandbox_environment()
+        if cache_only:
+            info = get_cached_sandbox_runtime_info()
+        else:
+            info = probe_sandbox_environment()
         if isinstance(info, dict) and "error" not in info:
             return info
     except Exception as e:
-        logger.debug("Skipping live sandbox probe: %s", e)
+        logger.debug("Skipping sandbox runtime info lookup: %s", e)
     return None
 
 
@@ -342,7 +348,7 @@ def executor_node(state: AgentState, config=None):
 def critic_node(state: AgentState, config=None):
     logger.info("Critic Node: Invoking QA / review agent...")
     thread_id = config["configurable"].get("thread_id") if config else None
-    runtime_info = _get_sandbox_runtime_info()
+    runtime_info = _get_sandbox_runtime_info(cache_only=True)
     critic = (
         get_critic_agent(thread_id=thread_id, runtime_info=runtime_info)
         if runtime_info is not None

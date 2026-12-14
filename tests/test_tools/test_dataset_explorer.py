@@ -143,3 +143,21 @@ def test_dataset_explorer_verify_consistency_inconsistent(mock_read_raw, tmp_pat
     assert "sfreq" in res["discrepancies"]
     assert "channel_count" in res["discrepancies"]
     assert "channel_names" in res["discrepancies"]
+
+
+@patch("mne.io.read_raw")
+def test_dataset_explorer_verify_consistency_uppercase_extensions(mock_read_raw, tmp_path, monkeypatch):
+    monkeypatch.setenv("EEG_DATA_DIR", str(tmp_path))
+    d = tmp_path / "upper_ds"
+    d.mkdir()
+    (d / "sub-01.EDF").write_text("dummy")
+    (d / "sub-02.FIF").write_text("dummy")
+
+    mock_raw = MagicMock()
+    mock_raw.ch_names = ["Cz"]
+    mock_raw.info = {"sfreq": 250.0}
+    mock_read_raw.return_value = mock_raw
+
+    res = json.loads(dataset_explorer.invoke({"action": "verify_consistency", "path": str(d)}))
+    assert res["total_files_found"] == 2
+    assert res["is_consistent"] is True

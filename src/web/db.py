@@ -18,8 +18,7 @@ def _get_connection(db_path: str) -> sqlite3.Connection:
 @contextmanager
 def _db_connection(db_path: str):
     """Open a SQLite connection, commit/rollback transaction, and always close it."""
-    conn = sqlite3.connect(db_path, check_same_thread=False)
-    conn.execute("PRAGMA busy_timeout = 5000")
+    conn = _get_connection(db_path)
     try:
         yield conn
         conn.commit()
@@ -415,12 +414,17 @@ def sync_past_runs(db_path: str, output_dir: str) -> None:
     if not os.path.isdir(output_dir):
         return
         
-    # Get set of run_ids currently indexed
+    # Get set of run_ids and lowercase names currently indexed
     indexed_runs = set()
+    used_names = set()
     try:
         with _db_connection(db_path) as conn:
-            cursor = conn.execute("SELECT run_id FROM runs_index")
-            indexed_runs = {row[0] for row in cursor.fetchall()}
+            cursor = conn.execute("SELECT run_id, name FROM runs_index")
+            for row in cursor.fetchall():
+                indexed_runs.add(row[0])
+                clean = _normalize_name(row[1])
+                if clean:
+                    used_names.add(clean.lower())
     except sqlite3.OperationalError:
         # Table might not exist yet if init_db wasn't called
         return
@@ -428,7 +432,7 @@ def sync_past_runs(db_path: str, output_dir: str) -> None:
     logger.info("Starting synchronization of past runs from %s", output_dir)
     sync_count = 0
     
-    for entry in os.listdir(output_dir):
+    for entry in sorted(os.listdir(output_dir)):
         run_dir = os.path.join(output_dir, entry)
         if not os.path.isdir(run_dir):
             continue
@@ -444,18 +448,28 @@ def sync_past_runs(db_path: str, output_dir: str) -> None:
                     mem = json.load(f)
                     
                 run_id = mem.get("thread_id", entry)
+                if run_id in indexed_runs:
+                    continue
                 timestamp = mem.get("timestamp", "")
                 directive = mem.get("user_directive", "")
                 is_approved = mem.get("is_approved", True)
                 data_path = mem.get("data_path", "")
-                name = mem.get("name")
+                name = _normalize_name(mem.get("name"))
                 summary = mem.get("summary")
+
+                if name and name.lower() in used_names:
+                    logger.warning(
+                        "Duplicate run name %r while syncing %s; indexing without name.",
+                        name,
+                        run_id,
+                    )
+                    name = None
+                elif name:
+                    used_names.add(name.lower())
                 
                 # Check status: default to completed
                 status = "completed"
-                # If error_count is present and we want to categorize as failed, we can do:
-                # if mem.get("error_count", 0) >= max_retries and not is_approved...
-                
+
                 insert_run(
                     db_path=db_path,
                     run_id=run_id,
@@ -467,6 +481,7 @@ def sync_past_runs(db_path: str, output_dir: str) -> None:
                     name=name,
                     summary=summary,
                 )
+                indexed_runs.add(run_id)
                 sync_count += 1
             except Exception as e:
                 logger.error("Failed to synchronize run directory %s: %s", entry, e)

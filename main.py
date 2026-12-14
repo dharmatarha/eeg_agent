@@ -187,6 +187,7 @@ def main():
     
     logger.info("Building Orchestration Graph...")
     app = build_workflow()
+    entered_phase_3 = False
     try:
         run_timestamp = datetime.now().strftime("%Y%m%d_%H%M%S")
         run_uuid = str(uuid.uuid4())[:8]
@@ -213,6 +214,14 @@ def main():
             return
 
         os.makedirs(os.path.abspath(os.path.join(os.path.dirname(__file__), "output", thread_id)), exist_ok=True)
+        from src import config as app_config
+        if not app_config.is_testing:
+            try:
+                from src.tools.jupyter_exec import reset_run_kernel
+                reset_run_kernel()
+            except Exception as e:
+                logger.debug("Skipping CLI sandbox kernel reset: %s", e)
+        entered_phase_3 = True
         logger.info("Resuming execution (Executor -> Critic)...")
 
         final_state = None
@@ -275,6 +284,14 @@ def main():
         print(f"  Plots: {len(result['plot_files'])} saved")
         print(f"  Run memory: {result['memory_path']}")
     finally:
+        if entered_phase_3:
+            from src import config as app_config
+            if not app_config.is_testing:
+                try:
+                    from src.tools.jupyter_exec import delete_kernel
+                    delete_kernel()
+                except Exception as e:
+                    logger.debug("Skipping CLI sandbox kernel cleanup: %s", e)
         close_default_checkpointer()
 
 if __name__ == "__main__":

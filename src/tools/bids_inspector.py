@@ -69,7 +69,7 @@ def bids_inspector(bids_root: str) -> str:
             if run_match:
                 runs.add(run_match.group(1))
 
-            if f.endswith((".fif", ".set", ".edf", ".vhdr", ".bdf")):
+            if f.lower().endswith((".fif", ".set", ".edf", ".vhdr", ".bdf")):
                 eeg_files.append(os.path.join(root, f))
 
     subjects = sorted(list(set(subjects)))

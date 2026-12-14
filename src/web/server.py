@@ -340,6 +340,7 @@ app.add_middleware(
 
 # EEG file extensions we surface in the browser
 EEG_EXTENSIONS = {".fif", ".set", ".edf", ".bdf", ".vhdr"}
+MAX_EVENT_LOG_PLOT_BYTES = 32 * 1024 * 1024
 
 
 # ---------------------------------------------------------------------------
@@ -631,8 +632,8 @@ def _extract_metadata(data_path: str, container_data_path: str) -> tuple[str, bo
 async def browse_data():
     """Return a recursive directory tree of the data/ directory."""
     data_dir = _get_data_dir()
-    os.makedirs(data_dir, exist_ok=True)
-    tree = _build_file_tree(data_dir)
+    await asyncio.to_thread(os.makedirs, data_dir, exist_ok=True)
+    tree = await asyncio.to_thread(_build_file_tree, data_dir)
     return JSONResponse(content={"data_dir": "/mnt/data", "tree": tree})
 
 
@@ -651,10 +652,34 @@ async def list_runs(
 ):
     """List and search past completed and active runs from the SQLite database."""
     if q is None and status is None and not approved_only:
-        runs = list_runs_db(DB_PATH)
+        runs = await asyncio.to_thread(list_runs_db, DB_PATH)
     else:
-        runs = search_runs(DB_PATH, q=q, status=status, approved_only=approved_only)
+        runs = await asyncio.to_thread(
+            search_runs, DB_PATH, q=q, status=status, approved_only=approved_only
+        )
     return JSONResponse(content={"runs": runs})
+
+
+def _append_bounded_event_log(event_log: list[dict], payload: dict) -> None:
+    """Append an event to `event_log`, capping cached Base64 plot memory."""
+    if payload.get("type") == "plot" and isinstance(payload.get("base64"), str):
+        new_bytes = len(payload["base64"])
+        if new_bytes > MAX_EVENT_LOG_PLOT_BYTES:
+            return
+        plot_indices = [
+            idx
+            for idx, ev in enumerate(event_log)
+            if ev.get("type") == "plot" and isinstance(ev.get("base64"), str)
+        ]
+        total_plot_bytes = sum(len(event_log[idx]["base64"]) for idx in plot_indices)
+        removed = 0
+        for idx in plot_indices:
+            if total_plot_bytes + new_bytes <= MAX_EVENT_LOG_PLOT_BYTES:
+                break
+            popped = event_log.pop(idx - removed)
+            total_plot_bytes -= len(popped["base64"])
+            removed += 1
+    event_log.append(payload)
 
 
 async def _broadcast_to_run(run: dict, event: dict) -> None:
@@ -664,7 +689,7 @@ async def _broadcast_to_run(run: dict, event: dict) -> None:
         seq = run.get("event_seq", 0) + 1
         run["event_seq"] = seq
         payload = {**event, "seq": seq}
-        run.setdefault("event_log", []).append(payload)
+        _append_bounded_event_log(run.setdefault("event_log", []), payload)
         sockets = run.setdefault("websockets", set())
         disconnected = set()
         for ws in list(sockets):
@@ -855,7 +880,7 @@ async def run_execution_loop(run_id: str):
                 return
 
             # If user provided feedback, loop back to the Planner agent
-            feedback = hitl_decision.get("feedback", "").strip()
+            feedback = (hitl_decision.get("feedback") or "").strip()
             if feedback:
                 logger.info("User requested changes on plan. Routing back to planner node.")
                 graph_app.update_state(
@@ -1546,21 +1571,46 @@ async def get_run_plot(run_id: str, filename: str):
     return FileResponse(filepath, media_type=media_type)
 
 
+def _accept_hitl_decision(run: dict, decision: Any, feedback: Any) -> tuple[bool, int, str]:
+    """
+    Validate and atomically accept an HITL decision so concurrent REST/WS
+    submissions cannot overwrite an already-submitted decision.
+    """
+    if decision not in ("approve", "reject"):
+        return False, 400, f"Invalid HITL decision: {decision!r}."
+    if feedback is not None and not isinstance(feedback, str):
+        return False, 400, "HITL feedback must be a string or null."
+    hitl_ev = run.get("hitl_event")
+    if run.get("phase") != RunPhase.AWAITING_HITL or (hitl_ev is not None and hitl_ev.is_set()):
+        return False, 409, "Run is not currently awaiting user decision."
+
+    clean_feedback = (feedback or "").strip()
+    if decision == "reject":
+        run["phase"] = RunPhase.FAILED
+    elif clean_feedback:
+        run["phase"] = RunPhase.PLANNING
+    else:
+        run["phase"] = RunPhase.EXECUTING
+
+    run["hitl_decision"] = {
+        "type": "hitl_response",
+        "decision": decision,
+        "feedback": clean_feedback,
+    }
+    if hitl_ev is not None:
+        hitl_ev.set()
+    return True, 200, "accepted"
+
+
 @app.post("/api/runs/{run_id}/hitl")
 async def submit_hitl_decision(run_id: str, req: HitlDecisionRequest):
     """Submit an HITL plan approval, revision feedback, or rejection over REST."""
     resolved_id = resolve_run_id(DB_PATH, run_id) or run_id
     if not active_run or active_run["run_id"] != resolved_id:
         raise HTTPException(status_code=404, detail="Run not found or not active.")
-    if active_run.get("phase") != RunPhase.AWAITING_HITL:
-        raise HTTPException(status_code=409, detail="Run is not currently awaiting user decision.")
-
-    active_run["hitl_decision"] = {
-        "type": "hitl_response",
-        "decision": req.decision,
-        "feedback": (req.feedback or "").strip(),
-    }
-    active_run["hitl_event"].set()
+    ok, status_code, detail = _accept_hitl_decision(active_run, req.decision, req.feedback)
+    if not ok:
+        raise HTTPException(status_code=status_code, detail=detail)
     return JSONResponse(
         content={"status": "accepted", "run_id": resolved_id, "decision": req.decision}
     )
@@ -1601,9 +1651,9 @@ async def delete_run(
     if not run_record and not dir_exists:
         raise HTTPException(status_code=404, detail=f"Run '{run_id}' not found.")
 
-    delete_run_db(DB_PATH, resolved_id)
+    await asyncio.to_thread(delete_run_db, DB_PATH, resolved_id)
     if dir_exists:
-        shutil.rmtree(target_dir)
+        await asyncio.to_thread(shutil.rmtree, target_dir)
 
     return JSONResponse(content={"status": "deleted", "run_id": resolved_id})
 
@@ -1629,7 +1679,11 @@ async def stream_run(websocket: WebSocket, run_id: str, last_seq: int = Query(0,
     # Validate that this run exists and is the active run
     if not active_run or active_run["run_id"] != resolved_id:
         await websocket.send_json(
-            {"type": "error", "message": f"Run '{run_id}' is not active."}
+            {
+                "type": "error",
+                "code": "run_not_active",
+                "message": f"Run '{run_id}' is not active.",
+            }
         )
         await websocket.close(code=1008)
         return
@@ -1673,13 +1727,11 @@ async def stream_run(websocket: WebSocket, run_id: str, last_seq: int = Query(0,
 
             cmd_type = command.get("type")
             if cmd_type == "hitl_response":
-                if run["phase"] == RunPhase.AWAITING_HITL:
-                    run["hitl_decision"] = command
-                    run["hitl_event"].set()
-                else:
-                    await websocket.send_json(
-                        {"type": "error", "message": "Not currently awaiting user decision."}
-                    )
+                ok, _, detail = _accept_hitl_decision(
+                    run, command.get("decision"), command.get("feedback")
+                )
+                if not ok:
+                    await websocket.send_json({"type": "error", "message": detail})
             elif cmd_type == "cancel":
                 logger.info("Client requested run cancellation via WebSocket command.")
                 await _cancel_active_run(resolved_id, reason="Run cancelled by client.")

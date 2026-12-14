@@ -114,3 +114,22 @@ def test_bids_inspector_handles_tmp_parent_and_maps_container_path_and_closes_ra
     rep_path = result["representative_metadata"]["file_path"]
     assert rep_path == "/mnt/data/study_bids/sub-01/eeg/sub-01_task-rest_eeg.fif"
     mock_raw.close.assert_called_once()
+
+
+@patch("mne.io.read_raw")
+def test_bids_inspector_discovers_uppercase_eeg_extensions(mock_read_raw, tmp_path, monkeypatch):
+    monkeypatch.setenv("EEG_DATA_DIR", str(tmp_path))
+    bids_dir = tmp_path / "upper_bids"
+    sub = bids_dir / "sub-01" / "eeg"
+    sub.mkdir(parents=True)
+    (bids_dir / "dataset_description.json").write_text('{"Name": "Upper Case"}')
+    (sub / "sub-01_task-rest_eeg.EDF").write_bytes(b"fake")
+
+    mock_raw = MagicMock()
+    mock_raw.ch_names = ["Cz"]
+    mock_raw.info = {"sfreq": 250.0}
+    mock_raw.annotations = None
+    mock_read_raw.return_value = mock_raw
+
+    res = json.loads(bids_inspector.invoke({"bids_root": "/mnt/data/upper_bids"}))
+    assert res["representative_metadata"]["file_path"] == "/mnt/data/upper_bids/sub-01/eeg/sub-01_task-rest_eeg.EDF"

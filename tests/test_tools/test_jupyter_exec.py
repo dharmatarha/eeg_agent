@@ -407,3 +407,47 @@ def test_stateful_jupyter_exec_interrupts_kernel_on_timeout(
     mock_interrupt.assert_called_once_with("timeout-kernel")
 
 
+@patch("urllib.request.urlopen")
+def test_reset_run_kernel_cleans_leftover_gateway_kernels_when_uncached(mock_urlopen):
+    jupyter_exec_mod._reset_cached_kernel()
+    calls = []
+
+    def side_effect(req, *args, **kwargs):
+        calls.append((req.get_method(), req.full_url))
+        resp = MagicMock()
+        if req.get_method() == "GET":
+            resp.read.return_value = json.dumps([{"id": "stale-1"}, {"id": "stale-2"}]).encode("utf-8")
+        else:
+            resp.read.return_value = b""
+        resp.__enter__.return_value = resp
+        return resp
+
+    mock_urlopen.side_effect = side_effect
+    jupyter_exec_mod.reset_run_kernel()
+
+    assert calls == [
+        ("GET", "http://localhost:8888/api/kernels"),
+        ("DELETE", "http://localhost:8888/api/kernels/stale-1"),
+        ("DELETE", "http://localhost:8888/api/kernels/stale-2"),
+    ]
+    assert jupyter_exec_mod.kernel_id is None
+
+
+def test_get_jupyter_token_falls_back_to_kg_auth_token(monkeypatch):
+    monkeypatch.delenv("JUPYTER_TOKEN", raising=False)
+    monkeypatch.setenv("KG_AUTH_TOKEN", "kg-secret-token")
+    assert jupyter_exec_mod._get_jupyter_token() == "kg-secret-token"
+
+
+@patch("src.tools.jupyter_exec.stateful_jupyter_exec")
+def test_get_cached_sandbox_runtime_info_never_spawns_kernel(mock_exec):
+    jupyter_exec_mod._reset_cached_kernel()
+    assert jupyter_exec_mod.get_cached_sandbox_runtime_info() is None
+    mock_exec.invoke.assert_not_called()
+
+    jupyter_exec_mod.kernel_id = "cached-k"
+    jupyter_exec_mod._sandbox_env_cache["cached-k"] = {"cpu_count": 8}
+    assert jupyter_exec_mod.get_cached_sandbox_runtime_info() == {"cpu_count": 8}
+    mock_exec.invoke.assert_not_called()
+
+

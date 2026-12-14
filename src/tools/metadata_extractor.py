@@ -22,12 +22,16 @@ def metadata_extractor(file_path: str) -> str:
     Returns a JSON string containing channel names, sampling frequency, and annotations (triggers).
     """
     logger.info("Starting metadata extraction for file: %s", file_path)
-    from src.utils.path_resolver import resolve_host_path
+    from src.utils.path_resolver import resolve_host_path, to_container_data_path
     try:
         resolved_file_path = resolve_host_path(file_path)
     except ValueError as e:
         logger.warning("Blocked disallowed path in metadata_extractor: %s", e)
         return json.dumps({"error": str(e)})
+    try:
+        reported_path = to_container_data_path(resolved_file_path)
+    except ValueError:
+        reported_path = file_path
     
     if not os.path.exists(resolved_file_path):
         logger.error("File not found for metadata extraction: %s", resolved_file_path)
@@ -101,8 +105,8 @@ def metadata_extractor(file_path: str) -> str:
                     logger.warning("Failed to parse sidecar vmrk file: %s", vmrk_err)
 
         metadata = {
-            "file_path": file_path,
-            "file_format": os.path.splitext(file_path)[1].upper(),
+            "file_path": reported_path,
+            "file_format": os.path.splitext(reported_path)[1].upper(),
             "ch_names": raw.ch_names,
             "n_channels": len(raw.ch_names),
             "sfreq": raw.info.get('sfreq', None),

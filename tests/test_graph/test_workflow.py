@@ -486,3 +486,12 @@ def test_executor_node_ignores_self_corrected_and_non_jupyter_errors(mock_get_ex
     assert result["error_count"] == 1
     assert result["generated_plots"] == ["plot_b64"]
 
+
+@patch("src.graph.workflow.get_critic_agent")
+@patch("src.graph.workflow._get_sandbox_runtime_info")
+def test_critic_node_requests_cache_only_runtime_info(mock_probe, mock_get_critic):
+    mock_probe.return_value = None
+    mock_get_critic.return_value = MagicMock(return_value="APPROVE: clean.")
+    critic_node({"execution_logs": [], "generated_plots": []})
+    mock_probe.assert_called_once_with(cache_only=True)
+
