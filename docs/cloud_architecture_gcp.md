@@ -26,7 +26,7 @@ The architecture splits the system cleanly into an **always-reachable control & 
 * **Researcher Attribution (`X-Goog-Authenticated-User-Email`):** FastAPI reads the IAP-injected identity header to record `created_by` on each run in `runs_index` and optionally gate destructive actions (`DELETE /api/runs/{run_id}`) by authorized admin emails alongside or instead of `ADMIN_API_KEY`.
 * **Same-Origin Multi-Container Service (Single Ingress Port `:8080`):** Because Cloud Run exposes one ingress port and IAP session cookies work cleanest on a single origin (no cross-origin CORS/cookie issues on WebSockets or REST), deploy Cloud Run as a **multi-container service**:
   * **Ingress Proxy (`Nginx` or `Caddy`, `:8080`):** Serves `/api/*` (including `Upgrade: websocket` for `/api/runs/{run_id}/stream`) to `http://127.0.0.1:8000` and all other routes `/*` to `http://127.0.0.1:3000`. *(Note: Next.js standalone `rewrites()` does not reliably proxy WebSockets, so a dedicated thin reverse proxy container handles both REST and WS cleanly.)*
-  * **Frontend Sidecar (`ui/Dockerfile`, `127.0.0.1:3000`):** Next.js standalone server configured for **same-origin relative URLs** (updating `ui/src/lib/api.ts` so empty/unset API base uses `""` for REST and `wss://${window.location.host}` for WebSockets instead of hardcoding `:8000`).
+  * **Frontend Sidecar (`ui/Dockerfile`, `127.0.0.1:3000`):** Next.js standalone server configured for **same-origin relative URLs** by building/running with `NEXT_PUBLIC_API_URL="/"` (or `"same-origin"`), so `ui/src/lib/api.ts` resolves REST to `""` (`/api/...`) and WebSockets to `wss://${window.location.host}/api/...` instead of targeting `:8000`.
   * **Backend Sidecar (`docker/Dockerfile.backend`, `127.0.0.1:8000`):** FastAPI + LangGraph orchestrator + embedded ChromaDB.
 * **Single-Tenant Concurrency, Memory & Timeout Settings:** Because `src/web/server.py` enforces one active analysis at a time with an in-memory `active_run` coordinator, Cloud Run **must** be configured with:
   * `--max-instances=1` (prevents split-brain across multiple orchestrator containers),
@@ -40,7 +40,7 @@ The architecture splits the system cleanly into an **always-reachable control & 
 * **Reachability vs. Cost (`min-instances`):**
   * `min-instances=0`: Always reachable via HTTPS and scales to zero when idle (few-second cold start on first load).
   * `min-instances=1`: Keeps one 2 vCPU / 4 GB Cloud Run instance warm 24/7 for instant response and zero cold-start latency.
-* **Private Link to VM (`--vpc-egress=private-ranges-only`):** Configure **Direct VPC Egress** explicitly with `--vpc-egress=private-ranges-only` so ONLY RFC1918 traffic (`<vm-private-ip>:8888` & `:8890`) traverses the VPC subnet, while external LLM APIs (`src/agents/llm_factory.py`), `web_search` (`ddgs`), and GCS traffic route over Google's managed Cloud Run egress directly—requiring **zero Cloud NAT** and leaving the compute VM completely secret-free.
+* **Private Link to VM (`--vpc-egress=private-ranges-only`):** Configure **Direct VPC Egress** onto `eeg-cloudrun-egress-subnet` (`10.10.1.0/24`) with `--vpc-egress=private-ranges-only` so ONLY RFC1918 traffic (`<vm-private-ip>:8888` & `:8890` in `eeg-sandbox-vm-subnet` `10.10.2.0/28`) traverses the VPC, while external LLM APIs (`src/agents/llm_factory.py`), `web_search` (`ddgs`), and GCS traffic route over Google's managed Cloud Run egress directly—requiring **zero Cloud NAT** and leaving the compute VM completely secret-free.
 
 ---
 
@@ -88,9 +88,9 @@ EEG data comes in single files (`.fif`, `.edf`, `.bdf`), paired sidecar files (`
   * **Cost-Optimized Alternative:** `e2-highmem-8` (**8 vCPUs, 64 GB RAM**) paired with a **`pd-ssd` or `pd-balanced`** Persistent Disk for `/scratch`.
   * *(Note: Neither `n4-highmem-8` nor `e2-highmem-8` supports Local SSD; Hyperdisk Balanced / `pd-ssd` provides fast, compatible block scratch storage co-located in the exact same GCP region as Cloud Run and the GCS bucket for `$0` internal transfer. Optional GPU workloads can provision a separate GPU VM running `docker/Dockerfile.sandbox.gpu`.)*
 * **Private Network & Zero Cloud NAT:**
-  * Assigned **no external/public IP address**.
-  * Uses **Private Google Access** on its VPC subnet so the VM pulls sandbox images from **Artifact Registry** and transfers datasets/outputs to **GCS** over Google's private backbone without a Cloud NAT gateway.
-  * VPC ingress firewall rules restrict ports `8888` and `8890` **exclusively to the Cloud Run Direct VPC Egress subnet CIDR**.
+  * Deployed in `eeg-sandbox-vm-subnet` (`10.10.2.0/28`) with **no external/public IP address** (`--no-address`).
+  * Uses **Private Google Access** on `eeg-sandbox-vm-subnet` so the VM pulls sandbox images from **Artifact Registry** and transfers datasets/outputs to **GCS** over Google's private backbone without a Cloud NAT gateway.
+  * VPC ingress firewall rules restrict ports `8888` and `8890` **exclusively to the Cloud Run Direct VPC Egress subnet CIDR (`10.10.1.0/24`)** (plus optional IAP-for-TCP SSH `tcp:22` from `35.235.240.0/20` for maintenance).
   * Because all LLM inference (`llm_factory.py`) and web search (`ddgs`) stay on Cloud Run, **the VM needs no internet egress and no Cloud NAT**.
 * **Containerized Execution, Auth & Per-Run Isolation:**
   * **Sandbox Container (`docker/Dockerfile.sandbox`):** Runs `jupyter kernelgateway` as a non-root user on internal port `8888` with **`KG_AUTH_TOKEN`** (fetched from Secret Manager at boot—note `jupyter_kernel_gateway` reads `KG_AUTH_TOKEN` / `--KernelGatewayApp.auth_token`, **not** `JUPYTER_TOKEN`), `MNE_DATA=/opt/mne_data` (pre-baked `fsaverage`), `MPLBACKEND=Agg`, `/mnt/data` mounted read-only from host scratch, and `/output` mounted read-write from host scratch.
@@ -147,22 +147,23 @@ EEG data comes in single files (`.fif`, `.edf`, `.bdf`), paired sidecar files (`
 
 ---
 
-## Concrete Codebase Migration Checklist
+## Concrete Codebase Implementation & Migration Status
 
-When implementing this architecture in `eeg_agent`, the required codebase changes remain localized and modular:
+Upstream `eeg_agent` already includes the local prerequisites for cloud readiness, while the dedicated GCP deployment implementation and infrastructure setup live in [`dharmatarha/eeg_agent_gcp`](https://github.com/dharmatarha/eeg_agent_gcp).
 
-1. **Persistence Adapter (`src/web/db.py`, `src/graph/workflow.py`):** Abstract `runs_index` (adding `created_by` and `asyncio.Lock` around `active_run` creation) and checkpointer initialization to select PostgreSQL (`DATABASE_URL` via `psycopg` + `langgraph-checkpoint-postgres`) in cloud deployments while retaining SQLite (with `PRAGMA busy_timeout`) for local dev/Docker Compose.
-2. **Artifact & Plot Storage Adapter (`src/web/finalize.py`, `src/web/server.py`, `src/tools/reference_run_reader.py`):** Support a `GCS_OUTPUT_BUCKET` backend alongside local `OUTPUT_DIR` so finalized reports, `analysis_pipeline.py`, `run_memory.json`, and streamed `plot_*.png` files persist directly to GCS (storing plot references instead of multi-MB Base64 strings in Postgres checkpoints and `event_log`).
-3. **Same-Origin UI & Resilient Streaming (`ui/src/lib/api.ts`, `ui/src/lib/ws.ts`, `ui/src/providers/eeg-runtime.tsx`, `src/web/server.py`):**
-   * Update `getApiUrl()` / `getStreamUrl()` to support same-origin relative paths (`""` → `/api/...` and `wss://${window.location.host}/api/...`) behind the Cloud Run ingress proxy + Direct IAP.
-   * Add `?last_seq=<n>` resume on `/api/runs/{run_id}/stream`, Uvicorn 25s WS ping keepalives, and a REST fallback `POST /api/runs/{run_id}/hitl` for reliable HITL submission.
-4. **Zero-VM Planning & Configurable ChromaDB (`src/graph/workflow.py`, `src/tools/rag_search.py`, `scripts/ingest_rag_data.py`):**
-   * Gate Phase 1 live sandbox probing (`SANDBOX_PROBE_ON_PLAN=false` in cloud mode) so `planner_node` never contacts a powered-off VM.
-   * Add `CHROMA_DATA_DIR` env var support so Cloud Run can load writable ChromaDB from `/tmp/chroma_data` or a baked container directory.
-5. **Direct GCS Browsing & Upload UI (`src/web/server.py`, `ui/src/components/data-intake-form.tsx`, `ui/src/lib/api.ts`):** Use `google-cloud-storage` List Objects API for `/api/data/browse` (eliminating GCS FUSE stat-cache lag) and add `POST /api/data/upload-urls` (single, resumable, and BIDS folder-batch V4 Signed URLs via IAM `signBlob`) plus upload progress UI.
-6. **VM Lifecycle, Per-Run Kernels & Auth Fix (`src/web/server.py`, `src/tools/jupyter_exec.py`, `docker/Dockerfile.sandbox`):**
-   * Switch `Dockerfile.sandbox` / VM launch from `JUPYTER_TOKEN` to `KG_AUTH_TOKEN` (`--KernelGatewayApp.auth_token`) and run as non-root.
-   * Add per-run kernel creation/interrupt/teardown in `jupyter_exec.py` (including interrupting active kernels on run cancel or 300s timeout).
-   * Add the Phase 3 cloud lifecycle hook in `run_execution_loop` (check VM state/wait out `STOPPING` → `instances.start` → poll `:8890/health` → `/stage-in` → `/lease` heartbeat → pass dynamic `ws://<vm-private-ip>:8888`) and Phase 4 `/stage-out` + kernel teardown.
-7. **VM Control Daemon, Cloud Run Proxy & Packaging (`docker/`):** Package the `:8890` VM host daemon (with Zip-Slip/size-cap archive guards and lease-aware `poweroff` watchdog), add the thin Nginx/Caddy Cloud Run ingress container config, push images to Artifact Registry, and apply host `iptables` `DOCKER-USER` rules blocking `169.254.169.254`.
-8. **Optional Vertex AI Provider (`src/agents/llm_factory.py`):** Add a `"vertexai"` provider option using ADC if preferring GCP-native billing for Gemini alongside existing Google AI Studio / OpenRouter / DashScope / MiniMax providers.
+### Already Prepared in Upstream `eeg_agent`
+* **Non-root Sandbox & `KG_AUTH_TOKEN`:** `Dockerfile.sandbox` / `Dockerfile.sandbox.gpu` run as non-root `sandbox` (UID 1000) and read `KG_AUTH_TOKEN`.
+* **Per-Run Kernel Interrupt & Teardown:** `src/tools/jupyter_exec.py` provides `interrupt_kernel()`, `delete_kernel()`, and `reset_run_kernel()`, triggered on timeout, cancellation, and completion.
+* **Single Active Run Serialization & Cancel Coordination:** `src/web/server.py` uses `asyncio.Lock` around `active_run` creation and a cooperative `cancel_event`.
+* **Same-Origin UI & Resilient HITL Streaming:** `ui/src/lib/api.ts` supports `NEXT_PUBLIC_API_URL="/"` (or `"same-origin"`), `ui/src/lib/ws.ts` + `server.py` support `?last_seq=<n>` resume, and `POST /api/runs/{run_id}/hitl` provides a REST HITL fallback.
+* **Zero-VM Planning Flag & Configurable ChromaDB:** `SANDBOX_PROBE_ON_PLAN` gates Phase 1 live sandbox probing (`src/graph/workflow.py`), and `CHROMA_DATA_DIR` overrides the vector DB path (`src/tools/rag_search.py`, `scripts/ingest_rag_data.py`).
+* **Path Confinement & Media Allowlist:** `os.path.realpath` + `os.path.commonpath` guards in `path_resolver.py`, `main.py`, and `server.py`, plus image-only plot serving.
+
+### Remaining Cloud-Native Implementations in `eeg_agent_gcp`
+1. **PostgreSQL Persistence Adapter (`src/web/db.py`, `src/graph/workflow.py`):** Implement Cloud SQL PostgreSQL support (`DATABASE_URL` via `psycopg` + `langgraph-checkpoint-postgres`), adding `created_by` attribution from `X-Goog-Authenticated-User-Email` while retaining SQLite fallback for pure local unit tests.
+2. **GCS Artifact & Plot Storage Adapter (`src/web/finalize.py`, `src/web/server.py`, `src/tools/reference_run_reader.py`):** Add a `GCS_OUTPUT_BUCKET` backend so `final_report.md`, `analysis_pipeline.py`, `run_memory.json`, and streamed `plot_*.png` files persist directly to GCS (storing object references instead of multi-MB Base64 strings in Postgres checkpoints and `event_log`).
+3. **Direct GCS Browsing & V4 Signed Upload UI (`src/web/server.py`, `ui/src/components/data-intake-form.tsx`, `ui/src/lib/api.ts`):** Query the `google-cloud-storage` List Objects API in `/api/data/browse` (avoiding GCS FUSE stat-cache lag) and add `POST /api/data/upload-urls` (single, resumable, and BIDS folder-batch V4 Signed URLs via IAM `signBlob`) plus browser upload progress UI.
+4. **Compute Engine VM Lifecycle Orchestrator (`src/web/server.py`, `src/web/vm_controller.py`):** Add the Phase 3 cloud lifecycle hook before `run_execution_loop` (check VM state/wait out `STOPPING` → `instances.start` → poll `:8890/health` → `/stage-in` → `/lease` heartbeat → dynamic `http/ws://<SANDBOX_VM_PRIVATE_IP>:8888`) and Phase 4 `/stage-out` + kernel teardown.
+5. **VM Control Daemon & Idle Watchdog (`vm_daemon/`):** Package the `:8890` `systemd` FastAPI/HTTP service with bearer-token auth, Zip-Slip/Tar-Slip & byte-cap archive validation, parallel `gsutil`/`google-cloud-storage` staging, and lease-aware `poweroff` idle watchdog.
+6. **Multi-Container Cloud Run Packaging & IaC (`docker/`, `deploy/`):** Add the Nginx/Caddy `:8080` ingress reverse-proxy image (REST + WebSocket upgrade), Cloud Run Knative `service.yaml` (with `ws-ping-interval=25`, Cloud SQL socket, Direct VPC Egress, GCS FUSE mount), and Terraform/deploy scripts (see the [GCP Development Infrastructure Setup Guide](https://github.com/dharmatarha/eeg_agent_gcp/blob/main/docs/dev_infrastructure_setup.md)).
+7. **Optional Vertex AI Provider (`src/agents/llm_factory.py`):** Add a `"vertexai"` provider option using Application Default Credentials (ADC) alongside Google AI Studio / OpenRouter / DashScope / MiniMax.

@@ -252,3 +252,9 @@ Run the inspection script from the host workstation:
 ## Technical Constraints & Safety
 * **Pathing & Isolation:** Files must be relative to `./data` (`EEG_DATA_DIR`, e.g. `ds004408/sub-001/...`). Both Web API endpoints and agent file tools enforce `os.path.realpath` + `os.path.commonpath` containment against `DATA_DIR` and `OUTPUT_DIR`, blocking traversal, sibling-prefix bypasses, and symlink escapes.
 * **Volume Mapping**: Ensure permissions allow the containers to write to `./output` and `./logs`.
+
+---
+
+## Cloud Deployment (GCP)
+
+For a shared, IAP-authenticated team deployment on Google Cloud Platform (always-on Cloud Run control plane + on-demand private `highmem` Compute Engine sandbox VM), see the [GCP Cloud Architecture Plan](docs/cloud_architecture_gcp.md) and the dedicated cloud implementation repository at [dharmatarha/eeg_agent_gcp](https://github.com/dharmatarha/eeg_agent_gcp).

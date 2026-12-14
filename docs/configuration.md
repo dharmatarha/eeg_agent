@@ -66,8 +66,10 @@ Controls the chunking parameters for populating the ChromaDB vector collections 
 * `ws_gateway_url` (default: `"ws://localhost:8888"`): WebSocket address of the Jupyter Gateway.
 * `jupyter_token` (default: `"eeg_adk_sandbox_token"`): Token to authorize commands to the Jupyter Gateway.
 * `timeout` (default: `300`): Execution timeout in seconds per sandbox code block (overridden by `SANDBOX_TIMEOUT`).
+* `http_timeout` (default: `30.0`): HTTP request timeout in seconds for Jupyter Kernel Gateway REST calls (overridden by `SANDBOX_HTTP_TIMEOUT`).
 * `memory_limit` (default: `"24g"`): Configured sandbox container RAM ceiling surfaced to Planner, Executor, and Critic prompts (overridden by `SANDBOX_MEMORY_LIMIT`).
 * `backend_memory_limit` (default: `"8g"`): Configured FastAPI backend RAM ceiling surfaced for output/plot size discipline (overridden by `BACKEND_MEMORY_LIMIT`).
+* `probe_on_plan` (default: `true`): Whether Phase 1 probes a live Jupyter Kernel Gateway before planning (overridden by `SANDBOX_PROBE_ON_PLAN`; set `false` when running cloud zero-VM planning).
 
 ---
 
@@ -146,6 +148,9 @@ Environment variables override values in `config.json` and control runtime paths
 | `GATEWAY_URL` | Overrides `sandbox.gateway_url`. |
 | `WS_GATEWAY_URL` | Overrides `sandbox.ws_gateway_url`. |
 | `JUPYTER_TOKEN` | Overrides `sandbox.jupyter_token` (wired to `KG_AUTH_TOKEN` inside the Docker Compose sandbox). |
+| `CHROMA_DATA_DIR` | Overrides the embedded ChromaDB + docstore directory (defaults to `./chroma_data`). |
+| `SANDBOX_PROBE_ON_PLAN` | Overrides `sandbox.probe_on_plan` (`false` skips Phase 1 live sandbox probing in cloud/zero-VM mode). |
+| `SANDBOX_HTTP_TIMEOUT` | Overrides `sandbox.http_timeout` in seconds (default `30.0`). |
 | `SANDBOX_TIMEOUT` | Overrides `sandbox.timeout` in seconds. |
 | `SANDBOX_MEMORY_LIMIT` | Overrides `sandbox.memory_limit` (e.g. `"24g"`). |
 | `BACKEND_MEMORY_LIMIT` | Overrides `sandbox.backend_memory_limit` (e.g. `"8g"`). |
