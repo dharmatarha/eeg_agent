@@ -17,9 +17,19 @@ def to_container_data_path(host_path: str, data_dir: str | None = None) -> str:
     """
     Convert a host-side path inside `data_dir` (defaulting to `get_data_dir()`)
     to a POSIX `/mnt/data/...` path for the Linux Docker sandbox.
+
+    Raises:
+        ValueError: If `host_path` escapes `data_dir`.
     """
     base_dir = os.path.realpath(os.path.abspath(data_dir)) if data_dir else get_data_dir()
     real_target = os.path.realpath(os.path.abspath(host_path))
+    try:
+        contained = os.path.commonpath([base_dir, real_target]) == base_dir
+    except ValueError:
+        contained = False
+    if not contained:
+        raise ValueError(f"Access denied: path '{host_path}' escapes the allowed data directory.")
+
     rel = os.path.relpath(real_target, base_dir)
     if rel == ".":
         return "/mnt/data"

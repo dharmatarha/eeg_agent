@@ -21,6 +21,17 @@ def test_to_container_data_path_normalizes_separators(tmp_path):
     assert to_container_data_path(str(target), data_dir=str(data_dir)) == "/mnt/data/ds004408/sub-01/eeg.fif"
 
 
+def test_to_container_data_path_blocks_outside_data_dir(tmp_path):
+    data_dir = tmp_path / "data"
+    data_dir.mkdir()
+    outside = tmp_path / "data_private" / "secret.fif"
+    outside.parent.mkdir()
+    outside.write_bytes(b"secret")
+
+    with pytest.raises(ValueError, match="Access denied"):
+        to_container_data_path(str(outside), data_dir=str(data_dir))
+
+
 def test_resolve_host_path_blocks_paths_outside_data_dir():
     with patch.dict(os.environ, {"EEG_DATA_DIR": "/custom/host/data"}):
         for bad_path in (

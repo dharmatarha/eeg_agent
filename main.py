@@ -118,7 +118,16 @@ def main():
     reference_run_memory = None
     if ref_input:
         ref_run_id = resolve_run_id(db_path, ref_input) or ref_input
-        ref_dir = os.path.abspath(os.path.join(os.path.dirname(__file__), "output", ref_run_id))
+        output_root = os.path.realpath(os.path.abspath(os.path.join(os.path.dirname(__file__), "output")))
+        ref_dir = os.path.realpath(os.path.abspath(os.path.join(output_root, ref_run_id)))
+        try:
+            ref_contained = os.path.commonpath([output_root, ref_dir]) == output_root and ref_dir != output_root
+        except ValueError:
+            ref_contained = False
+        if not ref_contained:
+            logger.error("Access denied: reference run '%s' escapes output directory.", ref_input)
+            print(f"Error: Invalid reference run '{ref_input}'.")
+            sys.exit(1)
         ref_memory_path = os.path.join(ref_dir, "run_memory.json")
         if os.path.exists(ref_memory_path):
             try:
@@ -189,94 +198,95 @@ def main():
     
     logger.info("Building Orchestration Graph...")
     app = build_workflow()
-    
-    run_timestamp = datetime.now().strftime("%Y%m%d_%H%M%S")
-    run_uuid = str(uuid.uuid4())[:8]
-    thread_id = f"run_{run_timestamp}_{run_uuid}"
-    config = {"configurable": {"thread_id": thread_id}}
-    logger.info("Initialized session with unique Thread ID: %s", thread_id)
-    print(f"\nInitialized session with unique Thread ID: {thread_id}")
-    print(f"To inspect the session history later: python scripts/inspect_run.py -t {thread_id}\n")
-    
-    logger.info("Invoking Planner Agent...")
-    approved = run_cli_hitl_loop(app, initial_state, config)
-    if not approved:
+    try:
+        run_timestamp = datetime.now().strftime("%Y%m%d_%H%M%S")
+        run_uuid = str(uuid.uuid4())[:8]
+        thread_id = f"run_{run_timestamp}_{run_uuid}"
+        config = {"configurable": {"thread_id": thread_id}}
+        logger.info("Initialized session with unique Thread ID: %s", thread_id)
+        print(f"\nInitialized session with unique Thread ID: {thread_id}")
+        print(f"To inspect the session history later: python scripts/inspect_run.py -t {thread_id}\n")
+
+        logger.info("Invoking Planner Agent...")
+        approved = run_cli_hitl_loop(app, initial_state, config)
+        if not approved:
+            insert_run(
+                db_path=db_path,
+                run_id=thread_id,
+                timestamp=datetime.now().isoformat(),
+                directive=directive,
+                status="failed",
+                is_approved=False,
+                data_path=container_data_path,
+                name=run_name,
+                failure_reason="plan_rejected",
+            )
+            return
+
+        os.makedirs(os.path.abspath(os.path.join(os.path.dirname(__file__), "output", thread_id)), exist_ok=True)
+        logger.info("Resuming execution (Executor -> Critic)...")
+
+        final_state = None
+        for event in app.stream(None, config=config):
+            for k, v in event.items():
+                if k == "executor":
+                    print("\n" + "="*40)
+                    print("         EXECUTOR ACTION")
+                    print("="*40)
+                    code_blocks = v.get("executed_code_blocks", [])
+                    plots = v.get("generated_plots", [])
+
+                    print(f"Executed {len(code_blocks)} code block(s) in sandbox.")
+                    for idx, block in enumerate(code_blocks):
+                        status = "❌ Failed" if block.get("error", False) else "✅ Succeeded"
+                        print(f"\n--- Code Block {idx + 1} ({status}) ---")
+                        print(block.get("code", "").strip())
+                        if block.get("error", False):
+                            print(f"\nError logs:\n{block.get('logs', '').strip()}")
+                    print(f"\nGenerated {len(plots)} plot(s).")
+                    print("="*40 + "\n")
+
+                elif k == "critic":
+                    print("\n" + "="*40)
+                    print("         CRITIC REVIEW")
+                    print("="*40)
+                    feedback = v.get("critic_feedback", "")
+                    is_approved = parse_critic_verdict(feedback)
+                    verdict = "✅ APPROVED" if is_approved else "❌ REJECTED"
+                    print(f"Verdict: {verdict}")
+                    print(f"\nFeedback:\n{feedback}")
+                    print("="*40 + "\n")
+
+            final_state = event
+
+        print("\n=== Workflow Completed ===")
+
+        from src.web.finalize import finalize_run
+        result = finalize_run(app, config, thread_id, directive, run_name=run_name)
+
+        final_state_values = app.get_state(config).values
         insert_run(
             db_path=db_path,
             run_id=thread_id,
             timestamp=datetime.now().isoformat(),
             directive=directive,
-            status="failed",
-            is_approved=False,
+            status="completed",
+            is_approved=final_state_values.get("is_approved"),
             data_path=container_data_path,
             name=run_name,
-            failure_reason="plan_rejected",
+            summary=result.get("summary"),
         )
-        return
+        prune_intermediate_checkpoints(db_path, thread_id)
 
-    os.makedirs(os.path.abspath(os.path.join(os.path.dirname(__file__), "output", thread_id)), exist_ok=True)
-    logger.info("Resuming execution (Executor -> Critic)...")
-    
-    final_state = None
-    for event in app.stream(None, config=config):
-        for k, v in event.items():
-            if k == "executor":
-                print("\n" + "="*40)
-                print("         EXECUTOR ACTION")
-                print("="*40)
-                code_blocks = v.get("executed_code_blocks", [])
-                plots = v.get("generated_plots", [])
-                
-                print(f"Executed {len(code_blocks)} code block(s) in sandbox.")
-                for idx, block in enumerate(code_blocks):
-                    status = "❌ Failed" if block.get("error", False) else "✅ Succeeded"
-                    print(f"\n--- Code Block {idx + 1} ({status}) ---")
-                    print(block.get("code", "").strip())
-                    if block.get("error", False):
-                        print(f"\nError logs:\n{block.get('logs', '').strip()}")
-                print(f"\nGenerated {len(plots)} plot(s).")
-                print("="*40 + "\n")
-                
-            elif k == "critic":
-                print("\n" + "="*40)
-                print("         CRITIC REVIEW")
-                print("="*40)
-                feedback = v.get("critic_feedback", "")
-                is_approved = parse_critic_verdict(feedback)
-                verdict = "✅ APPROVED" if is_approved else "❌ REJECTED"
-                print(f"Verdict: {verdict}")
-                print(f"\nFeedback:\n{feedback}")
-                print("="*40 + "\n")
-                
-        final_state = event
-        
-    print("\n=== Workflow Completed ===")
-    
-    from src.web.finalize import finalize_run
-    result = finalize_run(app, config, thread_id, directive, run_name=run_name)
-
-    final_state_values = app.get_state(config).values
-    insert_run(
-        db_path=db_path,
-        run_id=thread_id,
-        timestamp=datetime.now().isoformat(),
-        directive=directive,
-        status="completed",
-        is_approved=final_state_values.get("is_approved"),
-        data_path=container_data_path,
-        name=run_name,
-        summary=result.get("summary"),
-    )
-    prune_intermediate_checkpoints(db_path, thread_id)
-    close_default_checkpointer()
-
-    logger.info("All output artifacts saved to %s", result["output_dir"])
-    print(f"Output saved to: {result['output_dir']}")
-    if result["pipeline_path"]:
-        print(f"  Pipeline script: {result['pipeline_path']}")
-    print(f"  Report: {result['report_path']}")
-    print(f"  Plots: {len(result['plot_files'])} saved")
-    print(f"  Run memory: {result['memory_path']}")
+        logger.info("All output artifacts saved to %s", result["output_dir"])
+        print(f"Output saved to: {result['output_dir']}")
+        if result["pipeline_path"]:
+            print(f"  Pipeline script: {result['pipeline_path']}")
+        print(f"  Report: {result['report_path']}")
+        print(f"  Plots: {len(result['plot_files'])} saved")
+        print(f"  Run memory: {result['memory_path']}")
+    finally:
+        close_default_checkpointer()
 
 if __name__ == "__main__":
     main()

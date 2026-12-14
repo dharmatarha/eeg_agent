@@ -132,10 +132,10 @@ Environment variables override values in `config.json` and control runtime paths
 | `DASHSCOPE_API_KEY` | API key for `"dashscope"` / `"qwen"` provider (`qwen4-max`). |
 | `MINIMAX_API_KEY` | API key for `"minimax"` provider (`MiniMax-M4`). |
 | `OPENAI_COMPAT_API_KEY` | Optional API key for `"openai_compatible"` endpoints. |
-| `EEG_DATA_DIR` | Host/container directory containing EEG datasets (default: `./data`). |
+| `EEG_DATA_DIR` | Host/container directory containing EEG datasets (default: `./data` on host; use an absolute path or omit for Docker Compose). |
 | `ADMIN_API_KEY` | Optional secret; when set, `DELETE /api/runs/{run_id}` requires a matching `X-Admin-Key` header. |
 | `CORS_ORIGINS` | Comma-separated allowed origins for the FastAPI bridge (default: `http://localhost:3000,http://127.0.0.1:3000`). |
-| `NEXT_PUBLIC_API_URL` | Optional build-time backend URL override for `ui/Dockerfile`; when unset, the UI auto-detects `<browser-protocol>//<browser-host>:8000`. |
+| `NEXT_PUBLIC_API_URL` | Optional build-time backend URL override for `ui/Dockerfile` (use `/` or `same-origin` behind a reverse proxy); when unset, the UI auto-detects `<browser-protocol>//<browser-host>:8000`. |
 | `INSTALL_INGEST` | Optional Docker build arg for `docker/Dockerfile.backend` (`true` installs heavy Docling ingestion deps inside the image; default `false`). |
 | `LLM_PROVIDER` | Overrides `llm_provider` (`"gemini"`, `"openrouter"`, `"dashscope"`, `"minimax"`, `"openai_compatible"`, or `"vllm"`). |
 | `<ROLE>_LLM_PROVIDER` | Per-role provider override (`PLANNER_LLM_PROVIDER`, `EXECUTOR_LLM_PROVIDER`, `CRITIC_LLM_PROVIDER`, `SUMMARIZER_LLM_PROVIDER`). |
@@ -145,7 +145,7 @@ Environment variables override values in `config.json` and control runtime paths
 | `EMBEDDING_MODEL` | Overrides `embedding_model` (keep `models/gemini-embedding-001` for existing `./chroma_data`). |
 | `GATEWAY_URL` | Overrides `sandbox.gateway_url`. |
 | `WS_GATEWAY_URL` | Overrides `sandbox.ws_gateway_url`. |
-| `JUPYTER_TOKEN` | Overrides `sandbox.jupyter_token`. |
+| `JUPYTER_TOKEN` | Overrides `sandbox.jupyter_token` (wired to `KG_AUTH_TOKEN` inside the Docker Compose sandbox). |
 | `SANDBOX_TIMEOUT` | Overrides `sandbox.timeout` in seconds. |
 | `SANDBOX_MEMORY_LIMIT` | Overrides `sandbox.memory_limit` (e.g. `"24g"`). |
 | `BACKEND_MEMORY_LIMIT` | Overrides `sandbox.backend_memory_limit` (e.g. `"8g"`). |

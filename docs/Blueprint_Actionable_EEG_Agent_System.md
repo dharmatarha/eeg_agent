@@ -113,7 +113,8 @@ The practical deployment of the system follows a **Human-in-the-Loop (HITL)** st
 Create a `.env` file at the root of the project:
 ```env
 GOOGLE_API_KEY=your_google_api_key_here
-EEG_DATA_DIR=./data
+# Optional: omit to use ./data automatically, or provide an absolute path for Docker Compose
+# EEG_DATA_DIR=/abs/path/to/eeg_data
 # Optional: alternative LLM provider keys (Gemini embeddings still use GOOGLE_API_KEY)
 # OPENROUTER_API_KEY=your_openrouter_key
 # DASHSCOPE_API_KEY=your_dashscope_key

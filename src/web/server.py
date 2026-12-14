@@ -622,7 +622,7 @@ async def browse_data():
     data_dir = _get_data_dir()
     os.makedirs(data_dir, exist_ok=True)
     tree = _build_file_tree(data_dir)
-    return JSONResponse(content={"data_dir": data_dir, "tree": tree})
+    return JSONResponse(content={"data_dir": "/mnt/data", "tree": tree})
 
 
 @app.get("/api/config/auth")
@@ -1025,8 +1025,8 @@ async def run_execution_loop(run_id: str):
                 "thread_id": run_id,
                 "summary": result.get("summary"),
                 "artifacts": {
-                    "report": result.get("report_path"),
-                    "pipeline": result.get("pipeline_path"),
+                    "report": "final_report.md" if result.get("report_path") else None,
+                    "pipeline": "analysis_pipeline.py" if result.get("pipeline_path") else None,
                     "plots": result.get("plot_files", []),
                 },
             }
@@ -1469,12 +1469,27 @@ async def get_run_report(run_id: str):
     )
 
 
+ALLOWED_PLOT_MEDIA_TYPES = {
+    ".png": "image/png",
+    ".jpg": "image/jpeg",
+    ".jpeg": "image/jpeg",
+    ".webp": "image/webp",
+}
+
+
 @app.get("/api/runs/{run_id}/plots/{filename}")
 async def get_run_plot(run_id: str, filename: str):
-    """Serve a saved plot PNG file for a run."""
-    # Security: prevent path traversal
+    """Serve a saved plot image file for a run."""
+    # Security: prevent path traversal and restrict to image files
     if "/" in filename or "\\" in filename or ".." in filename:
         raise HTTPException(status_code=400, detail="Invalid filename.")
+    _, ext = os.path.splitext(filename.lower())
+    media_type = ALLOWED_PLOT_MEDIA_TYPES.get(ext)
+    if not media_type:
+        raise HTTPException(
+            status_code=400,
+            detail="Only image plot files (.png, .jpg, .jpeg, .webp) can be served from this endpoint.",
+        )
     resolved_id = resolve_run_id(DB_PATH, run_id) or run_id
     run_dir = _resolve_safe_run_dir(resolved_id)
     filepath = os.path.realpath(os.path.abspath(os.path.join(run_dir, filename)))
@@ -1482,7 +1497,7 @@ async def get_run_plot(run_id: str, filename: str):
         raise HTTPException(status_code=400, detail="Invalid filename.")
     if not os.path.exists(filepath):
         raise HTTPException(status_code=404, detail="Plot not found.")
-    return FileResponse(filepath, media_type="image/png")
+    return FileResponse(filepath, media_type=media_type)
 
 
 @app.post("/api/runs/{run_id}/cancel")

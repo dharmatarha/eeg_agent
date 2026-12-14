@@ -93,6 +93,7 @@ class TestBrowseData:
         assert response.status_code == 200
 
         data = response.json()
+        assert data["data_dir"] == "/mnt/data"
         assert "tree" in data
 
         tree = data["tree"]
@@ -392,6 +393,13 @@ class TestRunPlots:
         )
         # FastAPI may normalize this, but our handler should catch it
         assert response.status_code in (400, 404)
+
+    def test_rejects_non_image_files_in_plots_endpoint(self, client, output_dir):
+        """Returns 400 when requesting JSON, Python, or Markdown files via /plots."""
+        for fname in ("run_memory.json", "final_report.md", "analysis_pipeline.py"):
+            resp = client.get(f"/api/runs/run_20260701_120000_abc12345/plots/{fname}")
+            assert resp.status_code == 400
+            assert "image" in resp.json()["detail"].lower()
 
 
 class TestCancelRun:
@@ -769,10 +777,13 @@ class TestBackgroundExecution:
             mock_phase_2.assert_called_once()
             mock_finalize.assert_called_once()
 
-            # Assert that WS broadcast was called with expected phases
-            sent_types = [call.args[0]["type"] for call in mock_ws.send_json.call_args_list]
+            # Assert that WS broadcast was called with expected phases and relative artifact filenames
+            sent_events = [call.args[0] for call in mock_ws.send_json.call_args_list]
+            sent_types = [e["type"] for e in sent_events]
             assert "plan_ready" in sent_types
             assert "completed" in sent_types
+            completed_event = next(e for e in sent_events if e["type"] == "completed")
+            assert completed_event["artifacts"]["report"] == "final_report.md"
 
     @pytest.mark.asyncio
     async def test_run_execution_loop_with_revision(self):

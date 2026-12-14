@@ -133,12 +133,16 @@ This method launches all services together using containerized environments. It 
    Create a `.env` file in the root directory:
    ```env
    GOOGLE_API_KEY=your_gemini_api_key_here
-   EEG_DATA_DIR=./data
+   # Optional: host EEG data directory (omit to use ./data automatically, or set an absolute path for Docker Compose)
+   # EEG_DATA_DIR=/abs/path/to/eeg_data
+   # Optional: Jupyter Kernel Gateway auth token (wired to KG_AUTH_TOKEN in sandbox)
+   # JUPYTER_TOKEN=eeg_adk_sandbox_token
    # Optional: require X-Admin-Key header for DELETE /api/runs/{run_id}
    # ADMIN_API_KEY=your_admin_secret
    # Optional: comma-separated origins for LAN/remote web access (defaults to localhost:3000)
    # CORS_ORIGINS=http://192.168.1.50:3000
    ```
+   *(Note: Relative volume paths in `docker/docker-compose.yml` resolve relative to `docker/`, so omit `EEG_DATA_DIR` or pass an absolute path when running via Docker Compose.)*
 2. **Start Services**:
    Execute the boot command from the root directory:
    ```bash
@@ -148,7 +152,7 @@ This method launches all services together using containerized environments. It 
    * *(Optional FreeSurfer)*: If individual-subject T1 MRI `recon-all` is needed, mount a host FreeSurfer installation read-only by adding `-f docker/docker-compose.freesurfer.yml`.
    * **Web Dashboard**: Access at [http://localhost:3000](http://localhost:3000) (for LAN/remote hosts, the UI automatically targets `<browser-host>:8000` unless `NEXT_PUBLIC_API_URL` is explicitly pinned).
    * **API Backend**: Runs on [http://localhost:8000](http://localhost:8000)
-   * **Jupyter Sandbox**: Runs internally on port `8888`.
+   * **Jupyter Sandbox**: Runs internally on port `8888` (bound to `127.0.0.1:8888` on host, authenticated via `KG_AUTH_TOKEN`, non-root).
 
 ### B. Run via Local Workstation (Development Mode)
 If you want to run the python backend components or Next.js dev server outside of Docker:
