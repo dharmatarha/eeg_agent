@@ -41,12 +41,16 @@ export interface RunStateResponse {
 
 /**
  * Resolve the backend API base URL.
- * Uses NEXT_PUBLIC_API_URL when explicitly set; otherwise derives the current
- * browser hostname on port 8000 so LAN/remote deployments work without rebuilds.
+ * Uses NEXT_PUBLIC_API_URL when explicitly set ("/" or "same-origin" selects
+ * same-origin relative paths for reverse proxies / Cloud IAP); otherwise derives
+ * the current browser hostname on port 8000 for LAN/remote deployments.
  */
 export function getApiUrl(): string {
   const configured = process.env.NEXT_PUBLIC_API_URL?.trim();
   if (configured) {
+    if (configured === "/" || configured.toLowerCase() === "same-origin") {
+      return "";
+    }
     return configured.replace(/\/+$/, "");
   }
   if (typeof window !== "undefined") {
@@ -125,6 +129,21 @@ export async function getRunReport(
   };
 }
 
+/** Submit an HITL plan decision over REST (reliable fallback when WebSocket is reconnecting). */
+export async function submitHitlDecision(
+  runId: string,
+  decision: "approve" | "reject",
+  feedback?: string
+): Promise<{ status: string; run_id: string; decision: string }> {
+  return fetchJson(`/api/runs/${encodeURIComponent(runId)}/hitl`, {
+    method: "POST",
+    body: JSON.stringify({
+      decision,
+      feedback: feedback?.trim() || undefined,
+    }),
+  });
+}
+
 /** Cancel the active run. */
 export async function cancelRun(runId: string): Promise<void> {
   await fetchJson(`/api/runs/${encodeURIComponent(runId)}/cancel`, {
@@ -170,10 +189,25 @@ export async function getAuthConfig(): Promise<{
   return fetchJson("/api/config/auth");
 }
 
-/** Get the WebSocket URL for streaming a run. */
-export function getStreamUrl(runId: string): string {
-  const wsBase = getApiUrl().replace(/^http/, "ws");
-  return `${wsBase}/api/runs/${encodeURIComponent(runId)}/stream`;
+/** Get the WebSocket URL for streaming a run (optionally resuming after `lastSeq`). */
+export function getStreamUrl(runId: string, lastSeq?: number): string {
+  const apiUrl = getApiUrl();
+  let wsBase: string;
+  if (!apiUrl) {
+    if (typeof window !== "undefined") {
+      const wsProto = window.location.protocol === "https:" ? "wss:" : "ws:";
+      wsBase = `${wsProto}//${window.location.host}`;
+    } else {
+      wsBase = "ws://localhost:8000";
+    }
+  } else {
+    wsBase = apiUrl.replace(/^http/, "ws");
+  }
+  const base = `${wsBase}/api/runs/${encodeURIComponent(runId)}/stream`;
+  if (typeof lastSeq === "number" && lastSeq > 0) {
+    return `${base}?last_seq=${encodeURIComponent(String(lastSeq))}`;
+  }
+  return base;
 }
 
 /** Get the URL for a plot image. */

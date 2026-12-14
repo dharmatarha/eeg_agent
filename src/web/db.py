@@ -37,13 +37,15 @@ def _reclaim_sqlite_space(db_path: str, allow_full_vacuum: bool = False) -> None
     conn = None
     try:
         conn = sqlite3.connect(db_path, check_same_thread=False, isolation_level=None)
+        conn.execute("PRAGMA wal_checkpoint(TRUNCATE)")
         mode_row = conn.execute("PRAGMA auto_vacuum").fetchone()
         mode = mode_row[0] if mode_row else 0
-        if mode == 2:
-            conn.execute("PRAGMA incremental_vacuum")
-        elif allow_full_vacuum:
-            conn.execute("PRAGMA auto_vacuum = INCREMENTAL")
+        if allow_full_vacuum:
+            if mode != 2:
+                conn.execute("PRAGMA auto_vacuum = INCREMENTAL")
             conn.execute("VACUUM")
+        elif mode == 2:
+            conn.execute("PRAGMA incremental_vacuum")
     except sqlite3.OperationalError as e:
         logger.debug("Skipped SQLite space reclamation on %s: %s", db_path, e)
     finally:

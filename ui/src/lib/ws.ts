@@ -28,13 +28,14 @@ export interface WsClient {
 }
 
 /**
- * Connect to the run's WebSocket stream.
+ * Connect to the run's WebSocket stream (optionally resuming after `lastSeq`).
  */
 export function connectStream(
   runId: string,
-  callbacks: ConnectStreamCallbacks
+  callbacks: ConnectStreamCallbacks,
+  lastSeq?: number
 ): WsClient {
-  const url = getStreamUrl(runId);
+  const url = getStreamUrl(runId, lastSeq);
   const ws = new WebSocket(url);
 
   ws.onopen = () => {

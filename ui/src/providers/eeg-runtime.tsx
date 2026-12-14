@@ -24,7 +24,12 @@ import {
 } from "@assistant-ui/react";
 import { convertMessage } from "@/lib/convert-message";
 import { connectStream, type WsClient } from "@/lib/ws";
-import { getRunState } from "@/lib/api";
+import {
+  cancelRun,
+  getRunState,
+  submitHitlDecision,
+  type RunStateResponse,
+} from "@/lib/api";
 import type { EegMessage, RunPhase, ServerEvent } from "@/lib/types";
 
 // ---------------------------------------------------------------------------
@@ -89,6 +94,140 @@ function nextId(): string {
 }
 
 const MAX_WS_RECONNECTS = 3;
+
+function buildHydratedMessages(runState: RunStateResponse): {
+  messages: EegMessage[];
+  wasPlanRejected: boolean;
+} {
+  const now = new Date();
+  const hydrated: EegMessage[] = [];
+
+  if (runState.state?.user_directive) {
+    hydrated.push({
+      id: nextId(),
+      role: "user",
+      type: "user_submission",
+      content: runState.state.user_directive,
+      timestamp: now,
+    });
+  }
+
+  const planApproved =
+    typeof runState.state?.plan_approved === "boolean"
+      ? runState.state.plan_approved
+      : Boolean(runState.state?.is_approved) ||
+        Boolean(runState.state?.executed_code_blocks?.length) ||
+        runState.phase === "executor" ||
+        runState.phase === "critic" ||
+        runState.phase === "completed";
+
+  if (runState.state?.analysis_plan) {
+    hydrated.push({
+      id: nextId(),
+      role: "assistant",
+      type:
+        planApproved || runState.phase !== "awaiting_hitl"
+          ? "plan_ready"
+          : "hitl_required",
+      content: runState.state.analysis_plan,
+      timestamp: now,
+    });
+  }
+
+  if (planApproved) {
+    hydrated.push({
+      id: nextId(),
+      role: "user",
+      type: "user_submission",
+      content: "✅ Plan approved",
+      timestamp: now,
+    });
+  }
+
+  if (runState.state?.executed_code_blocks) {
+    runState.state.executed_code_blocks.forEach((block, idx) => {
+      hydrated.push({
+        id: nextId(),
+        role: "assistant",
+        type: "code_block",
+        content: block.code,
+        metadata: {
+          code: block.code,
+          logs: block.logs,
+          error: block.error,
+          index: idx,
+        },
+        timestamp: now,
+      });
+    });
+  }
+
+  if (runState.state?.generated_plots) {
+    runState.state.generated_plots.forEach((plot, idx) => {
+      hydrated.push({
+        id: nextId(),
+        role: "assistant",
+        type: "plot",
+        content: `Plot ${idx + 1}`,
+        metadata: { base64: plot, index: idx },
+        timestamp: now,
+      });
+    });
+  }
+
+  if (runState.state?.critic_feedback) {
+    hydrated.push({
+      id: nextId(),
+      role: "assistant",
+      type: "critic_verdict",
+      content: runState.state.critic_feedback,
+      metadata: {
+        approved: runState.state.is_approved || false,
+        feedback: runState.state.critic_feedback,
+      },
+      timestamp: now,
+    });
+  }
+
+  let wasPlanRejected = false;
+  if (runState.phase === "failed") {
+    wasPlanRejected =
+      typeof runState.plan_rejected === "boolean"
+        ? runState.plan_rejected
+        : !runState.interrupted &&
+          !runState.cancelled &&
+          !runState.error &&
+          runState.state?.is_approved === false &&
+          Boolean(runState.state?.analysis_plan) &&
+          !(runState.state?.executed_code_blocks?.length);
+
+    let terminalType: "rejected" | "cancelled" | "error" = "error";
+    let terminalMsg: string;
+    if (wasPlanRejected) {
+      terminalType = "rejected";
+      terminalMsg = "❌ Plan rejected by user.";
+    } else if (runState.cancelled) {
+      terminalType = "cancelled";
+      terminalMsg = "Run cancelled.";
+    } else if (runState.interrupted) {
+      terminalMsg =
+        "⚠️ This run was interrupted (the backend process was terminated, likely due to an out-of-memory condition). The run cannot be resumed from this point — please start a new analysis.";
+    } else {
+      terminalMsg = runState.error
+        ? `❌ Run failed: ${runState.error}`
+        : "❌ This run failed.";
+    }
+    hydrated.push({
+      id: nextId(),
+      role: "assistant",
+      type: terminalType,
+      content: terminalMsg,
+      timestamp: now,
+    });
+  }
+
+  return { messages: hydrated, wasPlanRejected };
+}
 
 export function EegRuntimeProvider({ children }: { children: ReactNode }) {
   const [messages, setMessages] = useState<EegMessage[]>([]);
@@ -389,6 +528,28 @@ export function EegRuntimeProvider({ children }: { children: ReactNode }) {
     [addOrUpdateMessage, clearReconnectTimer]
   );
 
+  // --- Hydrate metadata + messages from RunStateResponse ---
+  const applyHydratedState = useCallback((runState: RunStateResponse) => {
+    const memoryObj =
+      runState.memory && typeof runState.memory === "object"
+        ? (runState.memory as Record<string, unknown>)
+        : null;
+    setRunName(runState.name ?? null);
+    setRunSummary(runState.summary ?? null);
+    setRunDataPath(runState.state?.data_path ?? null);
+    setRunApproved(
+      typeof runState.state?.is_approved === "boolean"
+        ? runState.state.is_approved
+        : null
+    );
+    setRunTimestamp(
+      typeof memoryObj?.timestamp === "string" ? memoryObj.timestamp : null
+    );
+    const { messages: hydrated, wasPlanRejected } = buildHydratedMessages(runState);
+    setPlanRejected(wasPlanRejected);
+    setMessages(hydrated);
+  }, []);
+
   // --- Attach WebSocket stream with bounded auto-reconnect ---
   const attachWebSocket = useCallback(
     (canonicalRunId: string) => {
@@ -400,86 +561,94 @@ export function EegRuntimeProvider({ children }: { children: ReactNode }) {
           return;
         }
         wsRef.current?.close();
-        const client = connectStream(canonicalRunId, {
-          onOpen: () => {
-            reconnectAttemptRef.current = 0;
-            setIsConnected(true);
-          },
-          onEvent: handleEvent,
-          onClose: (closeEvent) => {
-            setIsConnected(false);
-            if (
-              terminalPhaseRef.current ||
-              closeEvent.code === 1000 ||
-              activeRunIdRef.current !== canonicalRunId
-            ) {
-              return;
-            }
-            const attempt = reconnectAttemptRef.current;
-            if (attempt >= MAX_WS_RECONNECTS) {
-              // Final state check before reporting connection loss
-              getRunState(canonicalRunId)
-                .then((latest) => {
-                  if (latest.phase === "completed" || latest.phase === "failed") {
-                    terminalPhaseRef.current = true;
-                    setPhase(latest.phase as RunPhase);
+        const client = connectStream(
+          canonicalRunId,
+          {
+            onOpen: () => {
+              reconnectAttemptRef.current = 0;
+              setIsConnected(true);
+            },
+            onEvent: handleEvent,
+            onClose: (closeEvent) => {
+              setIsConnected(false);
+              if (
+                terminalPhaseRef.current ||
+                closeEvent.code === 1000 ||
+                activeRunIdRef.current !== canonicalRunId
+              ) {
+                return;
+              }
+              const attempt = reconnectAttemptRef.current;
+              if (attempt >= MAX_WS_RECONNECTS) {
+                // Final state check before reporting connection loss
+                getRunState(canonicalRunId)
+                  .then((latest) => {
+                    if (activeRunIdRef.current !== canonicalRunId) return;
+                    if (latest.phase === "completed" || latest.phase === "failed") {
+                      terminalPhaseRef.current = true;
+                      applyHydratedState(latest);
+                      setPhase(latest.phase as RunPhase);
+                      setIsRunning(false);
+                      return;
+                    }
                     setIsRunning(false);
-                    return;
-                  }
-                  setIsRunning(false);
-                  addOrUpdateMessage({
-                    id: nextId(),
-                    role: "assistant",
-                    type: "error",
-                    content:
-                      "Lost WebSocket connection while the run is still active. Refresh the page to reconnect.",
-                    timestamp: new Date(),
+                    addOrUpdateMessage({
+                      id: nextId(),
+                      role: "assistant",
+                      type: "error",
+                      content:
+                        "Lost WebSocket connection while the run is still active. Refresh the page to reconnect.",
+                      timestamp: new Date(),
+                    });
+                  })
+                  .catch(() => {
+                    if (activeRunIdRef.current !== canonicalRunId) return;
+                    setIsRunning(false);
+                    addOrUpdateMessage({
+                      id: nextId(),
+                      role: "assistant",
+                      type: "error",
+                      content: "Lost connection to server.",
+                      timestamp: new Date(),
+                    });
                   });
-                })
-                .catch(() => {
-                  setIsRunning(false);
-                  addOrUpdateMessage({
-                    id: nextId(),
-                    role: "assistant",
-                    type: "error",
-                    content: "Lost connection to server.",
-                    timestamp: new Date(),
-                  });
-                });
-              return;
-            }
+                return;
+              }
 
-            reconnectAttemptRef.current = attempt + 1;
-            const delayMs = 1000 * Math.pow(2, attempt);
-            clearReconnectTimer();
-            reconnectTimerRef.current = setTimeout(() => {
-              getRunState(canonicalRunId)
-                .then((latest) => {
-                  if (latest.phase === "completed" || latest.phase === "failed") {
-                    terminalPhaseRef.current = true;
-                    setPhase(latest.phase as RunPhase);
-                    setIsRunning(false);
-                    if (latest.summary) setRunSummary(latest.summary);
-                    return;
-                  }
-                  openSocket();
-                })
-                .catch(() => {
-                  openSocket();
-                });
-            }, delayMs);
+              reconnectAttemptRef.current = attempt + 1;
+              const delayMs = 1000 * Math.pow(2, attempt);
+              clearReconnectTimer();
+              reconnectTimerRef.current = setTimeout(() => {
+                getRunState(canonicalRunId)
+                  .then((latest) => {
+                    if (activeRunIdRef.current !== canonicalRunId) return;
+                    if (latest.phase === "completed" || latest.phase === "failed") {
+                      terminalPhaseRef.current = true;
+                      applyHydratedState(latest);
+                      setPhase(latest.phase as RunPhase);
+                      setIsRunning(false);
+                      return;
+                    }
+                    openSocket();
+                  })
+                  .catch(() => {
+                    openSocket();
+                  });
+              }, delayMs);
+            },
+            onError: () => {
+              // Transient error: let onClose drive reconnect without falsely failing the backend run
+              setIsConnected(false);
+            },
           },
-          onError: () => {
-            // Transient error: let onClose drive reconnect without falsely failing the backend run
-            setIsConnected(false);
-          },
-        });
+          lastSeqRef.current
+        );
         wsRef.current = client;
       };
 
       openSocket();
     },
-    [addOrUpdateMessage, clearReconnectTimer, handleEvent]
+    [addOrUpdateMessage, applyHydratedState, clearReconnectTimer, handleEvent]
   );
 
   // --- Connect to a run's state & WebSocket ---
@@ -498,119 +667,19 @@ export function EegRuntimeProvider({ children }: { children: ReactNode }) {
 
       try {
         const runState = await getRunState(newRunId);
+        // Guard against stale async resolution if user navigated to another run
+        if (activeRunIdRef.current !== newRunId) {
+          return;
+        }
         const canonicalRunId = runState.run_id || newRunId;
         activeRunIdRef.current = canonicalRunId;
 
-        const now = new Date();
-        const initialMessages: EegMessage[] = [];
-        const memoryObj =
-          runState.memory && typeof runState.memory === "object"
-            ? (runState.memory as Record<string, unknown>)
-            : null;
         setRunId(canonicalRunId);
-        setRunName(runState.name ?? null);
-        setRunSummary(runState.summary ?? null);
-        setRunDataPath(runState.state?.data_path ?? null);
-        setRunApproved(
-          typeof runState.state?.is_approved === "boolean"
-            ? runState.state.is_approved
-            : null
-        );
-        setRunTimestamp(
-          typeof memoryObj?.timestamp === "string" ? memoryObj.timestamp : null
-        );
-
-        if (runState.state?.user_directive) {
-          initialMessages.push({
-            id: `msg-dir-${Date.now()}`,
-            role: "user",
-            type: "user_submission",
-            content: runState.state.user_directive,
-            timestamp: now,
-          });
-        }
-
-        const planApproved =
-          typeof runState.state?.plan_approved === "boolean"
-            ? runState.state.plan_approved
-            : Boolean(runState.state?.is_approved) ||
-              Boolean(runState.state?.executed_code_blocks?.length) ||
-              runState.phase === "executor" ||
-              runState.phase === "critic" ||
-              runState.phase === "completed";
-
-        if (runState.state?.analysis_plan) {
-          initialMessages.push({
-            id: `msg-plan-${Date.now()}`,
-            role: "assistant",
-            type:
-              planApproved || runState.phase !== "awaiting_hitl"
-                ? "plan_ready"
-                : "hitl_required",
-            content: runState.state.analysis_plan,
-            timestamp: now,
-          });
-        }
-
-        if (planApproved) {
-          initialMessages.push({
-            id: `msg-appr-${Date.now()}`,
-            role: "user",
-            type: "user_submission",
-            content: "✅ Plan approved",
-            timestamp: now,
-          });
-        }
-
-        if (runState.state?.executed_code_blocks) {
-          runState.state.executed_code_blocks.forEach((block, idx) => {
-            initialMessages.push({
-              id: `msg-code-${idx}-${Date.now()}`,
-              role: "assistant",
-              type: "code_block",
-              content: block.code,
-              metadata: {
-                code: block.code,
-                logs: block.logs,
-                error: block.error,
-                index: idx,
-              },
-              timestamp: now,
-            });
-          });
-        }
-
-        if (runState.state?.generated_plots) {
-          runState.state.generated_plots.forEach((plot, idx) => {
-            initialMessages.push({
-              id: `msg-plot-${idx}-${Date.now()}`,
-              role: "assistant",
-              type: "plot",
-              content: `Plot ${idx + 1}`,
-              metadata: { base64: plot, index: idx },
-              timestamp: now,
-            });
-          });
-        }
-
-        if (runState.state?.critic_feedback) {
-          initialMessages.push({
-            id: `msg-critic-${Date.now()}`,
-            role: "assistant",
-            type: "critic_verdict",
-            content: runState.state.critic_feedback,
-            metadata: {
-              approved: runState.state.is_approved || false,
-              feedback: runState.state.critic_feedback,
-            },
-            timestamp: now,
-          });
-        }
+        applyHydratedState(runState);
 
         // Case A: Run is already completed
         if (runState.phase === "completed") {
           terminalPhaseRef.current = true;
-          setMessages(initialMessages);
           setPhase("completed");
           setIsRunning(false);
           setIsConnected(false);
@@ -620,41 +689,6 @@ export function EegRuntimeProvider({ children }: { children: ReactNode }) {
         // Case B: Run is failed, rejected, cancelled, or was interrupted
         if (runState.phase === "failed") {
           terminalPhaseRef.current = true;
-          const wasPlanRejected =
-            typeof runState.plan_rejected === "boolean"
-              ? runState.plan_rejected
-              : !runState.interrupted &&
-                !runState.cancelled &&
-                !runState.error &&
-                runState.state?.is_approved === false &&
-                Boolean(runState.state?.analysis_plan) &&
-                !(runState.state?.executed_code_blocks?.length);
-          setPlanRejected(wasPlanRejected);
-
-          let terminalType: "rejected" | "cancelled" | "error" = "error";
-          let terminalMsg: string;
-          if (wasPlanRejected) {
-            terminalType = "rejected";
-            terminalMsg = "❌ Plan rejected by user.";
-          } else if (runState.cancelled) {
-            terminalType = "cancelled";
-            terminalMsg = "Run cancelled.";
-          } else if (runState.interrupted) {
-            terminalMsg =
-              "⚠️ This run was interrupted (the backend process was terminated, likely due to an out-of-memory condition). The run cannot be resumed from this point — please start a new analysis.";
-          } else {
-            terminalMsg = runState.error
-              ? `❌ Run failed: ${runState.error}`
-              : "❌ This run failed.";
-          }
-          initialMessages.push({
-            id: `msg-fail-${Date.now()}`,
-            role: "assistant",
-            type: terminalType,
-            content: terminalMsg,
-            timestamp: now,
-          });
-          setMessages(initialMessages);
           setPhase("failed");
           setIsRunning(false);
           setIsConnected(false);
@@ -662,11 +696,13 @@ export function EegRuntimeProvider({ children }: { children: ReactNode }) {
         }
 
         // Case C: Active run -> Hydrate history and connect WebSocket using canonical run_id
-        setMessages(initialMessages);
         setPhase(runState.phase as RunPhase);
         setIsRunning(true);
         attachWebSocket(canonicalRunId);
       } catch (err) {
+        if (activeRunIdRef.current !== newRunId) {
+          return;
+        }
         console.error("Failed to connect or hydrate state:", err);
         terminalPhaseRef.current = true;
         setMessages([
@@ -683,63 +719,116 @@ export function EegRuntimeProvider({ children }: { children: ReactNode }) {
         setIsConnected(false);
       }
     },
-    [attachWebSocket, clearReconnectTimer]
+    [applyHydratedState, attachWebSocket, clearReconnectTimer]
   );
 
-  // --- HITL actions ---
+  // --- HITL actions (WS primary + REST fallback if socket is closed/reconnecting) ---
   const approve = useCallback(
     (feedback?: string) => {
       const trimmed = feedback?.trim();
-      wsRef.current?.send({
-        type: "hitl_response",
-        decision: "approve",
-        feedback: trimmed || undefined,
-      });
+      const applyOptimisticApprove = () => {
+        if (trimmed) {
+          setPhase("planner");
+          addOrUpdateMessage({
+            id: nextId(),
+            role: "user",
+            type: "user_submission",
+            content: `✏️ Requested plan revision: ${trimmed}`,
+            timestamp: new Date(),
+          });
+        } else {
+          setPhase("executor");
+          addOrUpdateMessage({
+            id: nextId(),
+            role: "user",
+            type: "user_submission",
+            content: "✅ Plan approved",
+            timestamp: new Date(),
+          });
+        }
+      };
 
-      if (trimmed) {
-        setPhase("planner");
-        addOrUpdateMessage({
-          id: nextId(),
-          role: "user",
-          type: "user_submission",
-          content: `✏️ Requested plan revision: ${trimmed}`,
-          timestamp: new Date(),
+      if (wsRef.current?.isConnected()) {
+        wsRef.current.send({
+          type: "hitl_response",
+          decision: "approve",
+          feedback: trimmed || undefined,
         });
-      } else {
-        setPhase("executor");
-        addOrUpdateMessage({
-          id: nextId(),
-          role: "user",
-          type: "user_submission",
-          content: "✅ Plan approved",
-          timestamp: new Date(),
-        });
+        applyOptimisticApprove();
+        return;
       }
+
+      const targetRunId = activeRunIdRef.current;
+      if (!targetRunId) return;
+      void submitHitlDecision(targetRunId, "approve", trimmed || undefined)
+        .then(() => {
+          if (activeRunIdRef.current === targetRunId) {
+            applyOptimisticApprove();
+          }
+        })
+        .catch((err) => {
+          addOrUpdateMessage({
+            id: nextId(),
+            role: "assistant",
+            type: "error",
+            content: `❌ Failed to submit plan decision: ${err instanceof Error ? err.message : "Connection unavailable"}`,
+            timestamp: new Date(),
+          });
+        });
     },
     [addOrUpdateMessage]
   );
 
   const reject = useCallback(() => {
-    terminalPhaseRef.current = true;
-    clearReconnectTimer();
-    wsRef.current?.send({ type: "hitl_response", decision: "reject" });
-    setPlanRejected(true);
-    setPhase("failed");
-    setIsRunning(false);
-    addOrUpdateMessage({
-      id: nextId(),
-      role: "user",
-      type: "user_submission",
-      content: "❌ Plan rejected",
-      timestamp: new Date(),
-    });
+    const applyOptimisticReject = () => {
+      terminalPhaseRef.current = true;
+      clearReconnectTimer();
+      setPlanRejected(true);
+      setPhase("failed");
+      setIsRunning(false);
+      addOrUpdateMessage({
+        id: nextId(),
+        role: "user",
+        type: "user_submission",
+        content: "❌ Plan rejected",
+        timestamp: new Date(),
+      });
+    };
+
+    if (wsRef.current?.isConnected()) {
+      wsRef.current.send({ type: "hitl_response", decision: "reject" });
+      applyOptimisticReject();
+      return;
+    }
+
+    const targetRunId = activeRunIdRef.current;
+    if (!targetRunId) return;
+    void submitHitlDecision(targetRunId, "reject")
+      .then(() => {
+        if (activeRunIdRef.current === targetRunId) {
+          applyOptimisticReject();
+        }
+      })
+      .catch((err) => {
+        addOrUpdateMessage({
+          id: nextId(),
+          role: "assistant",
+          type: "error",
+          content: `❌ Failed to reject plan: ${err instanceof Error ? err.message : "Connection unavailable"}`,
+          timestamp: new Date(),
+        });
+      });
   }, [addOrUpdateMessage, clearReconnectTimer]);
 
   const cancel = useCallback(() => {
     terminalPhaseRef.current = true;
     clearReconnectTimer();
-    wsRef.current?.send({ type: "cancel" });
-    wsRef.current?.close();
+    if (wsRef.current?.isConnected()) {
+      wsRef.current.send({ type: "cancel" });
+      wsRef.current.close();
+    } else if (activeRunIdRef.current) {
+      void cancelRun(activeRunIdRef.current).catch(() => {});
+    }
     setIsConnected(false);
     setIsRunning(false);
     setPhase("failed");

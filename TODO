@@ -92,3 +92,22 @@ Deprecations, Unused Wiring & Workspace State
 - [x] (1) Migrate `src/agents/planner.py` and `src/agents/executor.py` from deprecated `langgraph.prebuilt.create_react_agent` to `langchain.agents.create_agent` (or pin/update `tests/test_agents/test_agents.py` accordingly).
 - [x] (2) Wire `probe_sandbox_environment` (`src/tools/jupyter_exec.py`) into runtime prompt construction (`build_sandbox_capabilities_prompt(..., runtime_info=...)` in `src/graph/workflow.py`) or remove the dead runtime parameter.
 - [x] (3) Address local workspace artifacts & UI lint warnings: vacuum/compact existing `logs/checkpoints.sqlite` (`177 MB`, `auto_vacuum = 0`), clean up legacy loose files in `output/` root, and resolve or suppress the 2 `@next/next/no-img-element` warnings in `ui/src/components/plot-gallery.tsx`.
+
+---
+
+# Review Fixes (2026-12-14)
+
+Security, Docker & Path Containment
+- [x] (1) Enforce `KG_AUTH_TOKEN`, non-root `sandbox` user, `127.0.0.1:8888:8888` localhost port binding, healthcheck, and root `.env` loading in `docker/Dockerfile.sandbox`, `docker/Dockerfile.sandbox.gpu`, and `docker/docker-compose.yml`; clarify `EEG_DATA_DIR` Compose path resolution in docs.
+- [x] (2) Enforce image extension allowlist on `GET /api/runs/{run_id}/plots/{filename}`, stop leaking host filesystem paths in `/api/data/browse` and `completed` WS artifacts, validate containment in `to_container_data_path()` and `main.py` reference-run resolution, and close `main.py` checkpointer on early exit.
+
+Agents, Workflow, Config & Tools
+- [x] (1) Respect `planner.temperature` (`temperature=None` in `get_planner_agent`), pass `reference_run` memory to `Critic`, validate `GOOGLE_API_KEY` for Gemini embeddings, and log `config.json` load failures + complete `DEFAULT_CONFIG` keys.
+- [x] (2) Gate Phase 1 live sandbox probing with `SANDBOX_PROBE_ON_PLAN`, ignore self-corrected/non-Jupyter errors in `executor_node` `error_count`, close `raw` in `dataset_explorer(action="verify_consistency")`, support `CHROMA_DATA_DIR`, and add recursive sorted non-BIDS directory scanning (`scan_non_bids_directory`).
+- [x] (3) Use UTF-8 encoding, strip `data:image/...;base64,` prefixes, deduplicate consecutive identical code blocks, and record `code_block_count` in `src/web/finalize.py` (used by `POST /api/runs/{run_id}/summary`).
+
+Kernel Lifecycle, Streaming, SQLite & UI Resilience
+- [x] (1) Add per-run Jupyter kernel reset/interrupt/delete (`interrupt_kernel`, `delete_kernel`, `reset_run_kernel`) on timeout, completion, and cancellation, plus `_active_run_lock` and cooperative `cancel_event` in `src/web/server.py`.
+- [x] (2) Release `event_lock` during WebSocket replay, support `?last_seq=<n>` resume, and add `POST /api/runs/{run_id}/hitl` REST fallback.
+- [x] (3) Add `PRAGMA busy_timeout = 5000`, `prune_all_stale_checkpoints`, and full `VACUUM` reclamation in `src/web/db.py` (compacted local `logs/checkpoints.sqlite` from 184.98 MB to 1.59 MB).
+- [x] (4) Support same-origin relative API/WS URLs (`NEXT_PUBLIC_API_URL=/`), `?last_seq` resume, REST HITL/cancel fallbacks, stale-fetch cancellation guard, and full terminal state hydration on reconnect in `ui/src/lib/api.ts`, `ui/src/lib/ws.ts`, and `ui/src/providers/eeg-runtime.tsx`.
