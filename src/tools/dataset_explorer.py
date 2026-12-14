@@ -129,6 +129,7 @@ def dataset_explorer(action: str, path: str, pattern: str = None, max_bytes: int
         logger.info("Verifying header consistency for %d files in %s...", len(files_to_check), resolved_path)
         for f_path in files_to_check:
             rel_name = os.path.relpath(f_path, resolved_path)
+            raw = None
             try:
                 # read with preload=False is fast and memory safe
                 raw = mne.io.read_raw(f_path, preload=False, verbose='ERROR')
@@ -139,6 +140,12 @@ def dataset_explorer(action: str, path: str, pattern: str = None, max_bytes: int
                 }
             except Exception as e:
                 errors[rel_name] = str(e)
+            finally:
+                if raw is not None and hasattr(raw, "close"):
+                    try:
+                        raw.close()
+                    except Exception:
+                        pass
                 
         if not results:
             logger.error("Failed to extract headers from any EEG files.")

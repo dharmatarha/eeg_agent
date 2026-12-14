@@ -55,6 +55,22 @@ def test_get_embeddings_unsupported_provider_raises(monkeypatch):
         get_embeddings()
 
 
+def test_get_embeddings_gemini_missing_key_raises(monkeypatch):
+    monkeypatch.setenv("EMBEDDING_PROVIDER", "gemini")
+    monkeypatch.delenv("GOOGLE_API_KEY", raising=False)
+    with pytest.raises(ValueError, match="GOOGLE_API_KEY"):
+        get_embeddings()
+
+
+def test_get_llm_planner_uses_config_temperature_when_none(monkeypatch):
+    from src import config
+
+    monkeypatch.setenv("LLM_PROVIDER", "vllm")
+    monkeypatch.setitem(config.config["planner"], "temperature", 0.0)
+    llm = get_llm(role="planner", temperature=None)
+    assert llm.temperature == 0.0
+
+
 def test_get_llm_openrouter_qwen4_and_minimax(monkeypatch):
     monkeypatch.setenv("LLM_PROVIDER", "openrouter")
     monkeypatch.setenv("OPENROUTER_API_KEY", "or_key_123")

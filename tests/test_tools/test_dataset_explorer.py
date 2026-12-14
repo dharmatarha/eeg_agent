@@ -111,6 +111,7 @@ def test_dataset_explorer_verify_consistency_consistent(mock_read_raw, tmp_path,
     assert res["total_files_found"] == 2
     assert res["files_checked"] == 2
     assert "discrepancies" not in res
+    assert mock_raw.close.call_count == 2
 
 @patch("mne.io.read_raw")
 def test_dataset_explorer_verify_consistency_inconsistent(mock_read_raw, tmp_path, monkeypatch):

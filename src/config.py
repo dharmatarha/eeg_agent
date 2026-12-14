@@ -1,7 +1,10 @@
 import copy
+import logging
 import os
 import sys
 import json
+
+logger = logging.getLogger("eeg_agent.config")
 
 # Locate project root (assuming src/ is at project root)
 PROJECT_ROOT = os.path.abspath(os.path.join(os.path.dirname(__file__), ".."))
@@ -27,11 +30,13 @@ DEFAULT_CONFIG = {
     "embedding_model": "BAAI/bge-small-en-v1.5",
     "ingestion": {
         "articles": {
+            "docling_max_tokens": 512,
             "chunk_size": 1500,
             "chunk_overlap": 300,
             "summary_max_chars": 10000
         },
         "books": {
+            "docling_max_tokens": 512,
             "chunk_size": 2000,
             "chunk_overlap": 300
         },
@@ -52,7 +57,8 @@ DEFAULT_CONFIG = {
         "jupyter_token": "eeg_adk_sandbox_token",
         "timeout": 300,
         "memory_limit": "24g",
-        "backend_memory_limit": "8g"
+        "backend_memory_limit": "8g",
+        "probe_on_plan": True
     },
     "planner": {
         "temperature": 0.0
@@ -89,7 +95,7 @@ if not is_testing and os.path.exists(CONFIG_PATH):
                         base[k] = v
             merge_configs(config, user_config)
     except Exception as e:
-        pass
+        logger.warning("Failed to load config.json (%s); using defaults.", e)
 
 def get_val(key, env_var=None):
     """

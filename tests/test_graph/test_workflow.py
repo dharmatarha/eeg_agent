@@ -442,3 +442,47 @@ def test_nodes_forward_probed_sandbox_runtime_info(
     mock_get_executor.assert_called_once_with(thread_id="run_rt_1", runtime_info=runtime_info)
     mock_get_critic.assert_called_once_with(thread_id="run_rt_1", runtime_info=runtime_info)
 
+
+@patch("src.graph.workflow.get_planner_agent")
+@patch("src.graph.workflow._get_sandbox_runtime_info")
+def test_planner_skips_sandbox_probe_when_disabled(mock_probe, mock_get_planner, monkeypatch):
+    monkeypatch.setenv("SANDBOX_PROBE_ON_PLAN", "false")
+    plan_msg = MagicMock()
+    plan_msg.content = "Valid EEG analysis plan with detailed preprocessing and epoching steps cleanly exceeding one hundred characters."
+    plan_msg.response_metadata = {}
+    planner_agent = MagicMock()
+    planner_agent.invoke.return_value = {"messages": [plan_msg]}
+    mock_get_planner.return_value = planner_agent
+
+    planner_node({"user_directive": "Run", "data_path": "/mnt/data/a.fif"})
+    mock_probe.assert_not_called()
+    mock_get_planner.assert_called_once_with(thread_id=None)
+
+
+@patch("src.graph.workflow.get_executor_agent")
+def test_executor_node_ignores_self_corrected_and_non_jupyter_errors(mock_get_executor):
+    from langchain_core.messages import ToolMessage
+
+    rag_err = MagicMock(spec=ToolMessage)
+    rag_err.type = "tool"
+    rag_err.name = "scientific_rag"
+    rag_err.content = '{"error": "non-jupyter string error"}'
+
+    first_fail = MagicMock(spec=ToolMessage)
+    first_fail.type = "tool"
+    first_fail.name = "stateful_jupyter_exec"
+    first_fail.content = '{"logs": "NameError", "images": [], "error": true}'
+
+    recovered = MagicMock(spec=ToolMessage)
+    recovered.type = "tool"
+    recovered.name = "stateful_jupyter_exec"
+    recovered.content = '{"logs": "Fixed!", "images": ["plot_b64"], "error": false}'
+
+    mock_agent = MagicMock()
+    mock_agent.invoke.return_value = {"messages": [rag_err, first_fail, recovered]}
+    mock_get_executor.return_value = mock_agent
+
+    result = executor_node({"analysis_plan": "Run", "error_count": 1})
+    assert result["error_count"] == 1
+    assert result["generated_plots"] == ["plot_b64"]
+

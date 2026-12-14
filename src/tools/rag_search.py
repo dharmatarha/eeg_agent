@@ -115,9 +115,13 @@ def scientific_rag(query: str, paradigm: str = "", target: str = "both") -> str:
         query,
     )
     try:
-        db_dir = os.path.abspath(
-            os.path.join(os.path.dirname(__file__), "..", "..", "chroma_data")
-        )
+        env_chroma = os.environ.get("CHROMA_DATA_DIR", "").strip()
+        if env_chroma:
+            db_dir = os.path.abspath(env_chroma)
+        else:
+            db_dir = os.path.abspath(
+                os.path.join(os.path.dirname(__file__), "..", "..", "chroma_data")
+            )
         resources = _get_rag_resources(db_dir)
 
         search_query = f"{paradigm} {query}".strip()

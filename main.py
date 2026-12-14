@@ -9,7 +9,7 @@ from src.graph.workflow import build_workflow, close_default_checkpointer
 from src.tools.metadata_extractor import metadata_extractor
 from src.utils.logging_config import setup_logging
 from src.utils.llm_output import parse_critic_verdict
-from src.utils.path_resolver import to_container_data_path
+from src.utils.path_resolver import scan_non_bids_directory, to_container_data_path
 from src.web.db import init_db, insert_run, prune_intermediate_checkpoints, resolve_run_id
 
 logger = logging.getLogger("eeg_agent.main")
@@ -156,24 +156,13 @@ def main():
         from src.tools.bids_inspector import bids_inspector
         raw_metadata = bids_inspector.invoke({"bids_root": data_path})
     elif os.path.isdir(data_path):
-        logger.info("Directory detected at %s. Scanning contents...", data_path)
-        files = [f for f in os.listdir(data_path) if os.path.isfile(os.path.join(data_path, f))]
-        rep_file = next((f for f in files if f.endswith((".fif", ".set", ".edf", ".vhdr", ".bdf"))), None)
-        if rep_file:
-            logger.info("Extracting representative metadata from %s...", rep_file)
-            rep_meta_str = metadata_extractor.invoke({"file_path": os.path.join(data_path, rep_file)})
-            raw_metadata = json.dumps({
-                "directory_path": container_data_path,
-                "files": files,
-                "representative_file": rep_file,
-                "representative_metadata": json.loads(rep_meta_str)
-            }, indent=2)
-        else:
-            raw_metadata = json.dumps({
-                "directory_path": container_data_path,
-                "files": files,
-                "warning": "No readable EEG files found in the directory."
-            }, indent=2)
+        logger.info("Directory detected at %s. Scanning contents recursively...", data_path)
+        raw_metadata = scan_non_bids_directory(
+            data_path,
+            container_data_path,
+            extractor=metadata_extractor,
+            data_dir=real_data_dir,
+        )
     else:
         logger.info("Extracting metadata for %s...", data_path)
         raw_metadata = metadata_extractor.invoke({"file_path": data_path})

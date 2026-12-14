@@ -582,7 +582,12 @@ def main():
     args = parser.parse_args()
     
     docs_dir = os.path.abspath(os.path.join(os.path.dirname(__file__), "..", "rag_docs"))
-    db_dir = os.path.abspath(os.path.join(os.path.dirname(__file__), "..", "chroma_data"))
+    env_chroma = os.environ.get("CHROMA_DATA_DIR", "").strip()
+    db_dir = (
+        os.path.abspath(env_chroma)
+        if env_chroma
+        else os.path.abspath(os.path.join(os.path.dirname(__file__), "..", "chroma_data"))
+    )
     
     articles_dir = os.path.join(docs_dir, "articles")
     books_dir = os.path.join(docs_dir, "books")

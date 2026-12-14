@@ -203,10 +203,15 @@ def get_embeddings():
             )
 
     if embedding_provider == "gemini":
+        api_key = os.environ.get("GOOGLE_API_KEY", "").strip()
+        if not api_key:
+            raise ValueError(
+                "Missing required API key environment variable 'GOOGLE_API_KEY' for embedding provider 'gemini'."
+            )
         from langchain_google_genai import GoogleGenerativeAIEmbeddings
         return GoogleGenerativeAIEmbeddings(
             model=model_name,
-            google_api_key=os.environ.get("GOOGLE_API_KEY"),
+            google_api_key=api_key,
         )
     elif embedding_provider == "local":
         import torch

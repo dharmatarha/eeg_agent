@@ -13,7 +13,7 @@ def test_get_planner_agent(mock_get_llm, mock_create):
     mock_create.return_value = "FakeAgent"
     agent = get_planner_agent(thread_id="run_abc")
     assert agent == "FakeAgent"
-    mock_get_llm.assert_called_once_with(agent_type="text", temperature=0.1, role="planner")
+    mock_get_llm.assert_called_once_with(agent_type="text", temperature=None, role="planner")
     prompt = mock_create.call_args.kwargs["system_prompt"]
     assert "mne-bids-pipeline" in prompt
     assert "nibabel" in prompt
@@ -150,3 +150,22 @@ def test_agents_incorporate_live_runtime_info(
     critic_fn({"execution_logs": "ok", "generated_plots": []})
     critic_sys = mock_critic.invoke.call_args[0][0][0].content
     assert "16.0 GiB" in critic_sys
+
+
+@patch("src.agents.critic.get_llm")
+def test_critic_includes_reference_run_memory(mock_get_llm):
+    mock_llm = MagicMock()
+    mock_llm.invoke.return_value = MagicMock(content="APPROVE")
+    mock_get_llm.return_value = mock_llm
+
+    critic = get_critic_agent()
+    critic({
+        "execution_logs": "ok",
+        "generated_plots": [],
+        "reference_run": {"thread_id": "ref_run_001", "user_directive": "Baseline ERP"},
+    })
+
+    human_text = mock_llm.invoke.call_args[0][0][1].content[0]["text"]
+    assert "Reference Run Memory:" in human_text
+    assert "ref_run_001" in human_text
+    assert "Baseline ERP" in human_text

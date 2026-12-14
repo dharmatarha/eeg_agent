@@ -517,11 +517,21 @@ class TestRunNamesSummariesAndSearch:
         assert state_data["name"] == "erp-baseline"
         assert state_data["summary"]
 
-        # Verify summary regeneration endpoint
-        with patch("src.web.server.generate_run_summary", return_value="Updated LLM summary."):
+        # Verify summary regeneration endpoint uses actual code_block_count
+        (output_dir / run_id / "run_memory.json").write_text(
+            json.dumps({
+                "thread_id": run_id,
+                "user_directive": "Analyze auditory ERPs",
+                "is_approved": True,
+                "code_block_count": 4,
+                "artifacts": {"pipeline_script": f"output/{run_id}/analysis_pipeline.py", "plots": ["p1.png"]},
+            })
+        )
+        with patch("src.web.server.generate_run_summary", return_value="Updated LLM summary.") as mock_gen_sum:
             sum_resp = client.post("/api/runs/erp-baseline/summary")
         assert sum_resp.status_code == 200
         assert sum_resp.json()["summary"] == "Updated LLM summary."
+        assert mock_gen_sum.call_args.args[5] == 4
 
         # Verify reference_run_id can be passed by run name
         server.active_run = None
@@ -537,6 +547,31 @@ class TestRunNamesSummariesAndSearch:
         if server.active_run and server.active_run["task"]:
             server.active_run["task"].cancel()
         server.active_run = None
+
+    def test_extract_metadata_scans_non_bids_subdirectories(self, tmp_path, monkeypatch):
+        """Non-BIDS custom directories with nested subject folders are scanned recursively and sorted."""
+        import src.web.server as server
+
+        custom_root = tmp_path / "custom_study"
+        sub1 = custom_root / "subject1"
+        sub0 = custom_root / "subject0"
+        sub1.mkdir(parents=True)
+        sub0.mkdir(parents=True)
+        (sub1 / "s1.fif").write_bytes(b"s1")
+        (sub0 / "s0.fif").write_bytes(b"s0")
+        monkeypatch.setenv("EEG_DATA_DIR", str(tmp_path))
+        monkeypatch.setattr(server, "DATA_DIR", server._INITIAL_DATA_DIR)
+
+        fake_meta = json.dumps({"file_path": str(sub0 / "s0.fif"), "n_channels": 32, "sfreq": 250.0})
+        with patch("src.web.server.metadata_extractor") as mock_ext:
+            mock_ext.invoke.return_value = fake_meta
+            raw_json, is_bids = server._extract_metadata(str(custom_root), "/mnt/data/custom_study")
+
+        assert is_bids is False
+        parsed = json.loads(raw_json)
+        assert parsed["files"] == ["subject0/s0.fif", "subject1/s1.fif"]
+        assert parsed["representative_file"] == "subject0/s0.fif"
+        assert parsed["representative_metadata"]["file_path"] == "/mnt/data/custom_study/subject0/s0.fif"
 
 
 class TestRunState:

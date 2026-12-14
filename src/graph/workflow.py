@@ -137,6 +137,16 @@ def detect_repetition(text: str) -> bool:
             
     return False
 
+def _should_probe_sandbox_on_plan() -> bool:
+    """Return whether Planner should run a live sandbox probe before planning."""
+    from src import config as app_config
+
+    val = app_config.get_val("sandbox.probe_on_plan", "SANDBOX_PROBE_ON_PLAN")
+    if isinstance(val, str):
+        return val.strip().lower() not in {"0", "false", "no", "off"}
+    return True if val is None else bool(val)
+
+
 def _get_sandbox_runtime_info() -> dict | None:
     """Best-effort live probe of sandbox environment outside unit tests."""
     from src import config as app_config
@@ -157,7 +167,7 @@ def _get_sandbox_runtime_info() -> dict | None:
 def planner_node(state: AgentState, config=None):
     logger.info("Planner Node: Starting plan generation...")
     thread_id = config["configurable"].get("thread_id") if config else None
-    runtime_info = _get_sandbox_runtime_info()
+    runtime_info = _get_sandbox_runtime_info() if _should_probe_sandbox_on_plan() else None
     planner = (
         get_planner_agent(thread_id=thread_id, runtime_info=runtime_info)
         if runtime_info is not None
@@ -291,20 +301,28 @@ def executor_node(state: AgentState, config=None):
     
     logs = []
     images = []
-    error_occurred = False
-    
+    last_exec_error = None
+
     for m in result["messages"]:
         if m.type == "tool":
+            tool_name = getattr(m, "name", None)
+            is_non_jupyter = isinstance(tool_name, str) and tool_name not in ("", "stateful_jupyter_exec")
+            if is_non_jupyter:
+                continue
             try:
                 res = json.loads(m.content)
+                if not isinstance(res, dict):
+                    continue
                 if "logs" in res:
                     logs.append(res["logs"])
                 if "images" in res:
                     images.extend(res["images"])
-                if res.get("error", False):
-                    error_occurred = True
+                if isinstance(res.get("error"), bool):
+                    last_exec_error = res["error"]
             except Exception:
                 pass
+
+    error_occurred = bool(last_exec_error) if last_exec_error is not None else False
 
     logger.info(
         "Executor Node: Finished execution. Success=%s. Generated %d plots.",

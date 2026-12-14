@@ -35,7 +35,7 @@ from pydantic import BaseModel, Field
 from src.graph.workflow import build_workflow, close_default_checkpointer
 from src.tools.metadata_extractor import metadata_extractor
 from src.utils.logging_config import setup_logging
-from src.utils.path_resolver import to_container_data_path
+from src.utils.path_resolver import scan_non_bids_directory, to_container_data_path
 from src.web.finalize import (
     finalize_run,
     generate_run_summary,
@@ -571,39 +571,13 @@ def _extract_metadata(data_path: str, container_data_path: str) -> tuple[str, bo
 
         raw_metadata = bids_inspector.invoke({"bids_root": data_path})
     elif os.path.isdir(data_path):
-        logger.info("Directory detected at %s. Scanning contents...", data_path)
-        files = [
-            f
-            for f in os.listdir(data_path)
-            if os.path.isfile(os.path.join(data_path, f))
-        ]
-        rep_file = next(
-            (f for f in files if f.endswith((".fif", ".set", ".edf", ".vhdr", ".bdf"))),
-            None,
+        logger.info("Directory detected at %s. Scanning contents recursively...", data_path)
+        raw_metadata = scan_non_bids_directory(
+            data_path,
+            container_data_path,
+            extractor=metadata_extractor,
+            data_dir=_get_data_dir(),
         )
-        if rep_file:
-            logger.info("Extracting representative metadata from %s...", rep_file)
-            rep_meta_str = metadata_extractor.invoke(
-                {"file_path": os.path.join(data_path, rep_file)}
-            )
-            raw_metadata = json.dumps(
-                {
-                    "directory_path": container_data_path,
-                    "files": files,
-                    "representative_file": rep_file,
-                    "representative_metadata": json.loads(rep_meta_str),
-                },
-                indent=2,
-            )
-        else:
-            raw_metadata = json.dumps(
-                {
-                    "directory_path": container_data_path,
-                    "files": files,
-                    "warning": "No readable EEG files found in the directory.",
-                },
-                indent=2,
-            )
     else:
         logger.info("Extracting metadata for %s...", data_path)
         raw_metadata = metadata_extractor.invoke({"file_path": data_path})
@@ -1430,7 +1404,21 @@ async def regenerate_run_summary(run_id: str):
 
     artifacts = memory.get("artifacts", {})
     plot_count = len(artifacts.get("plots", []))
-    code_count = 1 if artifacts.get("pipeline_script") else 0
+    raw_code_count = memory.get("code_block_count")
+    if isinstance(raw_code_count, int):
+        code_count = raw_code_count
+    else:
+        pipeline_path = os.path.join(run_dir, "analysis_pipeline.py")
+        if os.path.exists(pipeline_path):
+            try:
+                with open(pipeline_path, "r", encoding="utf-8") as f_py:
+                    code_count = sum(
+                        1 for line in f_py if line.startswith("# --- ") and "Code Block" in line
+                    )
+            except Exception:
+                code_count = 1 if artifacts.get("pipeline_script") else 0
+        else:
+            code_count = 1 if artifacts.get("pipeline_script") else 0
 
     summary = await asyncio.to_thread(
         generate_run_summary,

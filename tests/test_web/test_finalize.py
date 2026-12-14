@@ -357,3 +357,35 @@ class TestFinalizeRun:
         assert "#### Block 1 [Iteration 1]" in report_txt
         assert "#### Block 2 [Iteration 2]" in report_txt
         assert memory["retry_count"] == 1
+        assert memory["code_block_count"] == 2
+
+    def test_dedupes_consecutive_identical_code_and_strips_plot_prefix(self, mock_app_and_state, tmp_path):
+        """Consecutive identical blocks are deduplicated and data-URI plot prefixes are stripped."""
+        import base64
+
+        app, state = mock_app_and_state
+        tiny_png = (
+            b"\x89PNG\r\n\x1a\n\x00\x00\x00\rIHDR\x00\x00\x00\x01"
+            b"\x00\x00\x00\x01\x08\x02\x00\x00\x00\x90wS\xde\x00"
+            b"\x00\x00\x0cIDATx\x9cc\xf8\x0f\x00\x00\x01\x01\x00"
+            b"\x05\x18\xd8N\x00\x00\x00\x00IEND\xaeB`\x82"
+        )
+        state["generated_plots"] = ["data:image/png;base64," + base64.b64encode(tiny_png).decode()]
+        state["executed_code_blocks"] = [
+            {"code": "x = 1", "logs": "ok", "error": False, "iteration": 1},
+            {"code": "x = 1", "logs": "ok", "error": False, "iteration": 2},
+        ]
+        config = {"configurable": {"thread_id": "test_run_013"}}
+
+        result = finalize_run(
+            app, config, "test_run_013", "Dedupe test", output_base_dir=str(tmp_path)
+        )
+        with open(result["pipeline_path"], "r", encoding="utf-8") as f:
+            pipeline_txt = f.read()
+        with open(result["memory_path"], "r", encoding="utf-8") as f:
+            memory = json.load(f)
+
+        assert pipeline_txt.count("x = 1") == 1
+        assert memory["code_block_count"] == 1
+        assert result["plot_files"] == ["plot_1.png"]
+        assert os.path.getsize(os.path.join(result["output_dir"], "plot_1.png")) == len(tiny_png)

@@ -1,5 +1,6 @@
 import base64
 import io
+import json
 import logging
 import re
 from typing import Optional
@@ -110,6 +111,7 @@ VERDICT RULES:
         # Retrieve extra state fields to make the Critic fully context-aware
         user_directive = state.get('user_directive', '')
         analysis_plan = state.get('analysis_plan', '')
+        reference_run = state.get('reference_run')
         executed_code_blocks = state.get('executed_code_blocks', [])
 
         # Format the executed code block summaries
@@ -133,6 +135,14 @@ VERDICT RULES:
             context_parts.append(f"User Goal / Directive:\n{user_directive}")
         if analysis_plan:
             context_parts.append(f"Analysis Plan:\n{analysis_plan}")
+        if reference_run:
+            try:
+                ref_str = json.dumps(reference_run, indent=2)
+            except TypeError:
+                ref_str = str(reference_run)
+            if len(ref_str) > 6000:
+                ref_str = ref_str[:6000] + "\n... [truncated]"
+            context_parts.append(f"Reference Run Memory:\n{ref_str}")
         if code_str:
             context_parts.append(f"Executed Code:\n{code_str}")
         context_parts.append(f"Execution Logs:\n{logs_str}")

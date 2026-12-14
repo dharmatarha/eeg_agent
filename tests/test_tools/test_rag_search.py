@@ -56,3 +56,18 @@ def test_scientific_rag_normalizes_all_and_invalid_targets():
             assert "=== MNE-Python API Documentation ===" in res
     finally:
         clear_rag_cache()
+
+
+def test_scientific_rag_honors_chroma_data_dir_env(tmp_path, monkeypatch):
+    clear_rag_cache()
+    custom_chroma = tmp_path / "custom_chroma"
+    monkeypatch.setenv("CHROMA_DATA_DIR", str(custom_chroma))
+    try:
+        with patch("src.tools.rag_search._get_rag_resources") as mock_get_res:
+            mock_store = MagicMock()
+            mock_store.similarity_search.return_value = []
+            mock_get_res.return_value = {"methods_store": mock_store, "api_retriever": None}
+            scientific_rag.invoke({"query": "bandpass", "target": "methods"})
+        mock_get_res.assert_called_once_with(str(custom_chroma))
+    finally:
+        clear_rag_cache()

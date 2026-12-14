@@ -220,7 +220,8 @@ def finalize_run(
     plot_files = []
     for idx, img_b64 in enumerate(generated_plots):
         try:
-            img_data = base64.b64decode(img_b64)
+            cleaned_b64 = re.sub(r"^data:image/[^;]+;base64,", "", str(img_b64).strip(), flags=re.IGNORECASE)
+            img_data = base64.b64decode(cleaned_b64)
             filename = f"plot_{idx + 1}.png"
             filepath = os.path.join(output_dir, filename)
             with open(filepath, "wb") as f_img:
@@ -233,11 +234,13 @@ def finalize_run(
     # --- Compile successful code blocks into analysis_pipeline.py ---
     executed_code_blocks = state_data.get("executed_code_blocks", [])
     successful_code = []
+    prev_code = None
 
     for idx, block in enumerate(executed_code_blocks):
         if not block.get("error", False):
             code = block.get("code", "").strip()
-            if code:
+            if code and code != prev_code:
+                prev_code = code
                 iteration = block.get("iteration")
                 header = (
                     f"# --- Iteration {iteration}, Code Block {idx + 1} ---"
@@ -249,11 +252,13 @@ def finalize_run(
     pipeline_path = None
     if successful_code:
         pipeline_path = os.path.join(output_dir, "analysis_pipeline.py")
-        with open(pipeline_path, "w") as f_py:
+        with open(pipeline_path, "w", encoding="utf-8") as f_py:
             f_py.write("#!/usr/bin/env python\n")
             f_py.write('"""\nGenerated EEG Analysis Pipeline\n')
             f_py.write(f"Session Thread ID: {thread_id}\n")
             f_py.write(f"User Directive: {directive}\n")
+            if state_data.get("retry_count", 0) > 0:
+                f_py.write("Note: Earlier iterations' non-duplicate successful blocks are retained for stateful variable continuity.\n")
             f_py.write('"""\n\n')
             f_py.write("import mne\n")
             f_py.write("mne.set_config('MNE_MEMMAP_MIN_SIZE', '10M')\n\n")
@@ -277,7 +282,7 @@ def finalize_run(
     report_path = os.path.join(output_dir, "final_report.md")
     report_title = clean_name if clean_name else f"Session `{thread_id}`"
     rag_history = state_data.get("rag_history", [])
-    with open(report_path, "w") as f:
+    with open(report_path, "w", encoding="utf-8") as f:
         f.write(f"# Final Analysis Report - {report_title}\n\n")
         if clean_name:
             f.write(f"**Session:** `{thread_id}`\n\n")
@@ -369,6 +374,7 @@ def finalize_run(
             "is_approved": state_data.get("is_approved", False),
             "error_count": state_data.get("error_count", 0),
             "retry_count": state_data.get("retry_count", 0),
+            "code_block_count": len(successful_code),
             "critic_feedback": state_data.get("critic_feedback", ""),
             "artifacts": {
                 "pipeline_script": (
