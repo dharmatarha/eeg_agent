@@ -367,6 +367,57 @@ export function EegRuntimeProvider({ children }: { children: ReactNode }) {
     });
   }, []);
 
+  // --- Hydrate metadata + messages from RunStateResponse ---
+  const applyHydratedState = useCallback((runState: RunStateResponse) => {
+    const memoryObj =
+      runState.memory && typeof runState.memory === "object"
+        ? (runState.memory as Record<string, unknown>)
+        : null;
+    setRunName(runState.name ?? null);
+    setRunSummary(runState.summary ?? null);
+    setRunDataPath(runState.state?.data_path ?? null);
+    setRunApproved(
+      typeof runState.state?.is_approved === "boolean"
+        ? runState.state.is_approved
+        : null
+    );
+    setRunTimestamp(
+      typeof memoryObj?.timestamp === "string" ? memoryObj.timestamp : null
+    );
+    const { messages: hydrated, wasPlanRejected } = buildHydratedMessages(runState);
+    setPlanRejected(wasPlanRejected);
+    setMessages(hydrated);
+  }, []);
+
+  const rehydrateTerminalOrError = useCallback(
+    async (canonicalRunId: string, fallbackMessage: string) => {
+      terminalPhaseRef.current = true;
+      clearReconnectTimer();
+      try {
+        const latest = await getRunState(canonicalRunId);
+        if (activeRunIdRef.current !== canonicalRunId) return;
+        if (latest.phase === "completed" || latest.phase === "failed") {
+          applyHydratedState(latest);
+          setPhase(latest.phase as RunPhase);
+          setIsRunning(false);
+          return;
+        }
+      } catch {
+        if (activeRunIdRef.current !== canonicalRunId) return;
+      }
+      setPhase("failed");
+      setIsRunning(false);
+      addOrUpdateMessage({
+        id: nextId(),
+        role: "assistant",
+        type: "error",
+        content: fallbackMessage,
+        timestamp: new Date(),
+      });
+    },
+    [addOrUpdateMessage, applyHydratedState, clearReconnectTimer]
+  );
+
   // --- Handle incoming server events ---
   const handleEvent = useCallback(
     (event: ServerEvent) => {
@@ -511,6 +562,10 @@ export function EegRuntimeProvider({ children }: { children: ReactNode }) {
           break;
 
         case "error":
+          if (event.code === "run_not_active" && activeRunIdRef.current) {
+            void rehydrateTerminalOrError(activeRunIdRef.current, event.message);
+            break;
+          }
           terminalPhaseRef.current = true;
           clearReconnectTimer();
           setPhase("failed");
@@ -525,30 +580,8 @@ export function EegRuntimeProvider({ children }: { children: ReactNode }) {
           break;
       }
     },
-    [addOrUpdateMessage, clearReconnectTimer]
+    [addOrUpdateMessage, clearReconnectTimer, rehydrateTerminalOrError]
   );
-
-  // --- Hydrate metadata + messages from RunStateResponse ---
-  const applyHydratedState = useCallback((runState: RunStateResponse) => {
-    const memoryObj =
-      runState.memory && typeof runState.memory === "object"
-        ? (runState.memory as Record<string, unknown>)
-        : null;
-    setRunName(runState.name ?? null);
-    setRunSummary(runState.summary ?? null);
-    setRunDataPath(runState.state?.data_path ?? null);
-    setRunApproved(
-      typeof runState.state?.is_approved === "boolean"
-        ? runState.state.is_approved
-        : null
-    );
-    setRunTimestamp(
-      typeof memoryObj?.timestamp === "string" ? memoryObj.timestamp : null
-    );
-    const { messages: hydrated, wasPlanRejected } = buildHydratedMessages(runState);
-    setPlanRejected(wasPlanRejected);
-    setMessages(hydrated);
-  }, []);
 
   // --- Attach WebSocket stream with bounded auto-reconnect ---
   const attachWebSocket = useCallback(
@@ -576,6 +609,13 @@ export function EegRuntimeProvider({ children }: { children: ReactNode }) {
                 closeEvent.code === 1000 ||
                 activeRunIdRef.current !== canonicalRunId
               ) {
+                return;
+              }
+              if (closeEvent.code === 1008) {
+                void rehydrateTerminalOrError(
+                  canonicalRunId,
+                  "Run is no longer active."
+                );
                 return;
               }
               const attempt = reconnectAttemptRef.current;
@@ -648,7 +688,13 @@ export function EegRuntimeProvider({ children }: { children: ReactNode }) {
 
       openSocket();
     },
-    [addOrUpdateMessage, applyHydratedState, clearReconnectTimer, handleEvent]
+    [
+      addOrUpdateMessage,
+      applyHydratedState,
+      clearReconnectTimer,
+      handleEvent,
+      rehydrateTerminalOrError,
+    ]
   );
 
   // --- Connect to a run's state & WebSocket ---

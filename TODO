@@ -111,3 +111,14 @@ Kernel Lifecycle, Streaming, SQLite & UI Resilience
 - [x] (2) Release `event_lock` during WebSocket replay, support `?last_seq=<n>` resume, and add `POST /api/runs/{run_id}/hitl` REST fallback.
 - [x] (3) Add `PRAGMA busy_timeout = 5000`, `prune_all_stale_checkpoints`, and full `VACUUM` reclamation in `src/web/db.py` (compacted local `logs/checkpoints.sqlite` from 184.98 MB to 1.59 MB).
 - [x] (4) Support same-origin relative API/WS URLs (`NEXT_PUBLIC_API_URL=/`), `?last_seq` resume, REST HITL/cancel fallbacks, stale-fetch cancellation guard, and full terminal state hydration on reconnect in `ui/src/lib/api.ts`, `ui/src/lib/ws.ts`, and `ui/src/providers/eeg-runtime.tsx`.
+
+---
+
+# Second-Pass Review Fixes (2026-12-14)
+- [x] (1) Thread-safe `_KERNEL_LOCK`, `KG_AUTH_TOKEN` fallback, leftover gateway kernel cleanup in `reset_run_kernel()`, and non-spawning `get_cached_sandbox_runtime_info()` in `src/tools/jupyter_exec.py`.
+- [x] (2) Avoid spawning new sandbox kernels in `critic_node()` (`cache_only=True`) and add CLI Phase 3/cleanup kernel lifecycle in `main.py`.
+- [x] (3) Atomic validated HITL handling (`_accept_hitl_decision`), WS `"code": "run_not_active"`, `feedback=None` defense, bounded `MAX_EVENT_LOG_PLOT_BYTES` in `event_log`, and `asyncio.to_thread` offload for blocking routes in `src/web/server.py`.
+- [x] (4) Container path normalization in `src/tools/metadata_extractor.py`, case-insensitive `.EDF`/`.FIF` extensions in `bids_inspector.py` / `dataset_explorer.py`, duplicate-name resilience in `sync_past_runs()`, `busy_timeout` in `scripts/inspect_run.py`, and accurate CPU sandbox message in `scripts/verify_sandbox.py`.
+- [x] (5) Non-root `appuser` + 25s Uvicorn WS keepalives in `docker/Dockerfile.backend`, `:ro` `config.json` mount, and `KG_AUTH_TOKEN` / `SANDBOX_PROBE_ON_PLAN` / `CHROMA_DATA_DIR` wiring in `docker/docker-compose.yml`.
+- [x] (6) Handle `run_not_active` / WS close `1008` via terminal state rehydration in `ui/src/providers/eeg-runtime.tsx` (`ui/src/lib/types.ts`).
+- [x] (7) Require explicit approval evidence before rendering `✅ Approved` in `ui/src/components/plan-review-card.tsx`.

@@ -35,13 +35,17 @@ export function PlanReviewCard({
     planMessages.length === 0 ||
     planMessages[planMessages.length - 1].id === id;
   const isWaiting = phase === "awaiting_hitl" && requiresAction && isLatest;
+  const hasApprovalEvidence =
+    phase === "executor" ||
+    phase === "critic" ||
+    phase === "completed" ||
+    messages.some(
+      (m) =>
+        (m.type === "user_submission" && m.content === "✅ Plan approved") ||
+        m.type === "code_block"
+    );
   const isApprovedCard =
-    !isWaiting &&
-    isLatest &&
-    !planRejected &&
-    phase !== "awaiting_hitl" &&
-    phase !== "planner" &&
-    phase !== "ingest";
+    !isWaiting && isLatest && !planRejected && hasApprovalEvidence;
 
   const trimmedFeedback = feedback.trim();
 
