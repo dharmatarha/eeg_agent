@@ -78,12 +78,19 @@ def test_stateful_jupyter_exec_success(mock_create_connection, mock_get_kernel):
             }),
         ]
         
-        result_json = stateful_jupyter_exec.invoke("print('hello')")
-        result = json.loads(result_json)
-        
+        tool_msg = stateful_jupyter_exec.invoke({
+            "name": "stateful_jupyter_exec",
+            "args": {"code_string": "print('hello')"},
+            "id": "tc-success",
+            "type": "tool_call",
+        })
+        result = json.loads(tool_msg.content)
+
         assert result["logs"] == "hello\n"
         assert result["error"] is False
-        assert result["images"] == ["base64data"]
+        assert result["image_count"] == 1
+        assert "images" not in result
+        assert tool_msg.artifact == {"images": ["base64data"], "logs": "hello\n"}
         mock_ws.send.assert_called_once()
         mock_ws.close.assert_called_once()
 
@@ -263,10 +270,18 @@ def test_stateful_jupyter_exec_captures_trailing_outputs_after_execute_reply(
             }),
         ]
 
-        result = json.loads(stateful_jupyter_exec.invoke("plot()"))
+        tool_msg = stateful_jupyter_exec.invoke({
+            "name": "stateful_jupyter_exec",
+            "args": {"code_string": "plot()"},
+            "id": "tc-trailing",
+            "type": "tool_call",
+        })
+        result = json.loads(tool_msg.content)
         assert result["error"] is False
         assert result["logs"] == "late log\n"
-        assert result["images"] == ["late_png_b64"]
+        assert result["image_count"] == 1
+        assert "images" not in result
+        assert tool_msg.artifact["images"] == ["late_png_b64"]
 
 
 @patch("src.tools.jupyter_exec.get_or_create_kernel")
@@ -449,5 +464,62 @@ def test_get_cached_sandbox_runtime_info_never_spawns_kernel(mock_exec):
     jupyter_exec_mod._sandbox_env_cache["cached-k"] = {"cpu_count": 8}
     assert jupyter_exec_mod.get_cached_sandbox_runtime_info() == {"cpu_count": 8}
     mock_exec.invoke.assert_not_called()
+
+
+@patch("src.tools.jupyter_exec.get_or_create_kernel")
+@patch("websocket.create_connection")
+def test_stateful_jupyter_exec_strips_ansi_truncates_llm_logs_and_drops_error_plots(
+    mock_create_connection, mock_get_kernel
+):
+    mock_get_kernel.return_value = "fake-kernel-id"
+    mock_ws = MagicMock()
+    mock_create_connection.return_value = mock_ws
+
+    long_output = "\x1b[32mHEADER\x1b[0m " + ("A" * 20000) + "\n\x1b[31mValueError: bad\x1b[0m"
+    with patch("uuid.uuid4") as mock_uuid:
+        mock_uuid.return_value.hex = "test-msg-id"
+        mock_ws.recv.side_effect = [
+            json.dumps({
+                "header": {"msg_type": "stream"},
+                "parent_header": {"msg_id": "test-msg-id"},
+                "content": {"text": long_output},
+            }),
+            json.dumps({
+                "header": {"msg_type": "display_data"},
+                "parent_header": {"msg_id": "test-msg-id"},
+                "content": {"data": {"image/png": "partial_blank_b64"}},
+            }),
+            json.dumps({
+                "header": {"msg_type": "execute_reply"},
+                "parent_header": {"msg_id": "test-msg-id"},
+                "content": {"status": "error"},
+            }),
+            json.dumps({
+                "header": {"msg_type": "status"},
+                "parent_header": {"msg_id": "test-msg-id"},
+                "content": {"execution_state": "idle"},
+            }),
+        ]
+
+        tool_msg = stateful_jupyter_exec.invoke({
+            "name": "stateful_jupyter_exec",
+            "args": {"code_string": "bad_plot()"},
+            "id": "tc-err-ansi",
+            "type": "tool_call",
+        })
+        content = json.loads(tool_msg.content)
+        assert content["error"] is True
+        assert content["image_count"] == 0
+        assert "images" not in content
+        assert "\x1b" not in content["logs"]
+        assert "HEADER" in content["logs"]
+        assert "ValueError: bad" in content["logs"]
+        assert "truncated" in content["logs"]
+        assert len(content["logs"]) < 17000
+        # Full ANSI-stripped log preserved in artifact, partial error plot discarded
+        assert tool_msg.artifact["images"] == []
+        assert "\x1b" not in tool_msg.artifact["logs"]
+        assert len(tool_msg.artifact["logs"]) > 20000
+
 
 

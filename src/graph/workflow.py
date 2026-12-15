@@ -101,6 +101,10 @@ def extract_tool_trace(messages):
                 except Exception:
                     logs = msg.content
                     error = True
+
+                artifact = getattr(msg, "artifact", None)
+                if isinstance(artifact, dict) and isinstance(artifact.get("logs"), str):
+                    logs = artifact["logs"]
                 
                 executed_code_blocks.append({
                     "code": code,
@@ -364,9 +368,15 @@ def executor_node(state: AgentState, config=None):
                     infra_errors.append(str(res.get("logs") or "Sandbox infrastructure error"))
                 else:
                     non_infra_calls += 1
-                if "logs" in res:
+                artifact = getattr(m, "artifact", None)
+                if isinstance(artifact, dict) and isinstance(artifact.get("logs"), str):
+                    logs.append(artifact["logs"])
+                elif "logs" in res:
                     logs.append(res["logs"])
-                if "images" in res:
+
+                if isinstance(artifact, dict) and isinstance(artifact.get("images"), list):
+                    images.extend(artifact["images"])
+                elif "images" in res:
                     images.extend(res["images"])
                 if isinstance(res.get("error"), bool):
                     last_exec_error = res["error"]

@@ -118,7 +118,7 @@ def build_fallback_summary(
     else:
         verdict_phrase = "incomplete/interrupted"
 
-    parts = [f"Analysis on `{dataset_label}`"]
+    parts = [f"Analysis on {dataset_label}"]
     if clean_directive:
         parts[0] += f" for directive: \"{clean_directive}\"."
     else:

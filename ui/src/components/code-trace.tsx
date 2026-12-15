@@ -19,8 +19,14 @@ interface CodeTraceProps {
   index: number;
 }
 
+const ANSI_ESCAPE_RE = new RegExp(
+  "\\u001b\\[[0-9;?]*[A-Za-z]|\\u001b\\][^\\u0007]*(?:\\u0007|\\u001b\\\\)",
+  "g"
+);
+
 export function CodeTrace({ code, logs, error, index }: CodeTraceProps) {
   const [expanded, setExpanded] = useState(error);
+  const cleanLogs = logs ? logs.replace(ANSI_ESCAPE_RE, "") : "";
 
   return (
     <div className="rounded-xl border border-white/10 bg-slate-800/60 backdrop-blur overflow-hidden">
@@ -78,7 +84,7 @@ export function CodeTrace({ code, logs, error, index }: CodeTraceProps) {
           </div>
 
           {/* Logs */}
-          {logs && (
+          {cleanLogs && (
             <div className="border-t border-white/5 px-4 py-3">
               <p className="text-[10px] uppercase tracking-wider text-slate-500 font-semibold mb-1.5">
                 Output Logs
@@ -88,7 +94,7 @@ export function CodeTrace({ code, logs, error, index }: CodeTraceProps) {
                   error ? "text-red-400" : "text-slate-400"
                 }`}
               >
-                {logs}
+                {cleanLogs}
               </pre>
             </div>
           )}

@@ -43,8 +43,22 @@ export type ServerEvent =
       seq?: number;
     }
   | { type: "rejected"; thread_id: string; message: string; seq?: number }
-  | { type: "cancelled"; thread_id: string; message: string; seq?: number }
-  | { type: "error"; message: string; code?: string; seq?: number };
+  | {
+      type: "cancelled";
+      thread_id: string;
+      message: string;
+      summary?: string | null;
+      timestamp?: string;
+      seq?: number;
+    }
+  | {
+      type: "error";
+      message: string;
+      code?: string;
+      summary?: string | null;
+      timestamp?: string;
+      seq?: number;
+    };
 
 // ---------------------------------------------------------------------------
 // Client → Server commands (sent over WebSocket)

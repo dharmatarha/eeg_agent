@@ -1489,3 +1489,82 @@ def test_completed_state_hydrates_fallback_plots_when_checkpoint_empty(client, o
     assert act_resp.json()["timestamp"] == "2026-12-15T19:20:00"
     assert act_resp.json()["state"]["user_directive"] == "Analyze"
 
+
+@pytest.mark.asyncio
+async def test_callback_parses_tool_artifact_and_persists_partial_artifacts_on_failed_run(client, output_dir):
+    import uuid
+    from langchain_core.messages import ToolMessage
+    from src.web import server as srv
+    from src.web.db import insert_run, update_run_summary, update_run_status
+
+    events = []
+
+    async def broadcast(event):
+        events.append(event)
+
+    loop = asyncio.get_running_loop()
+    cb = srv.AgentProgressCallbackHandler("run_partial_fail", loop, broadcast)
+
+    tool_run_id = uuid.uuid4()
+    cb.on_tool_start(
+        {"name": "stateful_jupyter_exec"},
+        json.dumps({"code_string": "plt.plot([1, 2])"}),
+        run_id=tool_run_id,
+    )
+    msg = ToolMessage(
+        content=json.dumps({"logs": "short...", "error": False, "image_count": 1}),
+        artifact={"images": ["art_png_b64"], "logs": "full detailed log\n"},
+        tool_call_id="tc_art",
+    )
+    cb.on_tool_end(msg, run_id=tool_run_id)
+    for _ in range(5):
+        await asyncio.sleep(0)
+
+    code_ev = next(e for e in events if e["type"] == "code_block")
+    plot_ev = next(e for e in events if e["type"] == "plot")
+    assert code_ev["logs"] == "full detailed log\n"
+    assert plot_ev["base64"] == "art_png_b64"
+    assert len(cb.streamed_code_blocks) == 1
+    assert cb.streamed_plots == ["art_png_b64"]
+
+    # Simulate partial artifact persistence when execution fails before returning from LangGraph
+    run_id = "run_20261215_partial_fail"
+    ts = "2026-12-15T20:19:36"
+    insert_run(srv.DB_PATH, run_id, ts, "PSD & Conn", "executing", None, "/mnt/data/ds004408")
+    (output_dir / run_id).mkdir(exist_ok=True)
+
+    stored_values = {"user_directive": "PSD & Conn", "data_path": "/mnt/data/ds004408"}
+
+    def fake_get_state(cfg):
+        return MagicMock(values=dict(stored_values))
+
+    def fake_update_state(cfg, updates):
+        if "executed_code_blocks" in updates:
+            stored_values["executed_code_blocks"] = (
+                stored_values.get("executed_code_blocks", []) + updates["executed_code_blocks"]
+            )
+        if "generated_plots" in updates:
+            stored_values["generated_plots"] = updates["generated_plots"]
+
+    mock_graph = MagicMock()
+    mock_graph.get_state.side_effect = fake_get_state
+    mock_graph.update_state.side_effect = fake_update_state
+
+    ok_cnt, plot_cnt = srv._persist_partial_run_artifacts(mock_graph, run_id, cb)
+    assert ok_cnt == 1
+    assert plot_cnt == 1
+
+    fallback = srv.build_fallback_summary("PSD & Conn", "/mnt/data/ds004408", None, ok_cnt, plot_cnt)
+    update_run_summary(srv.DB_PATH, run_id, fallback)
+    update_run_status(srv.DB_PATH, run_id, "failed", failure_reason="error: token overflow")
+
+    with patch("src.web.server.build_workflow", return_value=mock_graph):
+        resp = client.get(f"/api/runs/{run_id}/state")
+    assert resp.status_code == 200
+    body = resp.json()
+    assert body["timestamp"] == ts
+    assert body["summary"] == fallback
+    assert len(body["state"]["executed_code_blocks"]) == 1
+    assert body["state"]["generated_plots"] == ["art_png_b64"]
+
+

@@ -315,12 +315,12 @@ function SessionContent() {
 
         {/* Tab Navigation */}
         <div className="border-b border-white/5 bg-slate-900/10 px-6 py-2 flex items-center gap-2 shrink-0">
-          <nav className="flex space-x-1" aria-label="Tabs">
+          <nav className="flex space-x-1 overflow-x-auto" aria-label="Tabs">
             {/* Summary Tab (shown for finished past runs) */}
             {isFinished && (
               <button
                 onClick={() => setActiveTab("summary")}
-                className={`flex items-center gap-2 px-4 py-2 rounded-lg text-xs font-semibold uppercase tracking-wider transition-all duration-200 border cursor-pointer ${
+                className={`flex items-center gap-2 px-4 py-2 rounded-lg text-xs font-semibold uppercase tracking-wider transition-all duration-200 border whitespace-nowrap focus:outline-none focus-visible:ring-1 focus-visible:ring-indigo-400/50 cursor-pointer ${
                   activeTab === "summary"
                     ? "bg-indigo-500/15 text-indigo-300 border-indigo-500/30 shadow-[0_0_12px_rgba(99,102,241,0.15)]"
                     : "text-slate-400 hover:text-slate-200 hover:bg-slate-800/40 border-transparent"
@@ -334,7 +334,7 @@ function SessionContent() {
             {/* Chat Tab */}
             <button
               onClick={() => setActiveTab("chat")}
-              className={`flex items-center gap-2 px-4 py-2 rounded-lg text-xs font-semibold uppercase tracking-wider transition-all duration-200 border cursor-pointer ${
+              className={`flex items-center gap-2 px-4 py-2 rounded-lg text-xs font-semibold uppercase tracking-wider transition-all duration-200 border whitespace-nowrap focus:outline-none focus-visible:ring-1 focus-visible:ring-indigo-400/50 cursor-pointer ${
                 activeTab === "chat"
                   ? "bg-indigo-500/10 text-indigo-400 border-indigo-500/20 shadow-[0_0_12px_rgba(99,102,241,0.15)]"
                   : "text-slate-400 hover:text-slate-200 hover:bg-slate-800/40 border-transparent"
@@ -350,7 +350,7 @@ function SessionContent() {
             {/* Code Execution Tab */}
             <button
               onClick={() => setActiveTab("code")}
-              className={`flex items-center gap-2 px-4 py-2 rounded-lg text-xs font-semibold uppercase tracking-wider transition-all duration-200 border cursor-pointer ${
+              className={`flex items-center gap-2 px-4 py-2 rounded-lg text-xs font-semibold uppercase tracking-wider transition-all duration-200 border whitespace-nowrap focus:outline-none focus-visible:ring-1 focus-visible:ring-indigo-400/50 cursor-pointer ${
                 activeTab === "code"
                   ? "bg-purple-500/10 text-purple-400 border-purple-500/20 shadow-[0_0_12px_rgba(168,85,247,0.15)]"
                   : "text-slate-400 hover:text-slate-200 hover:bg-slate-800/40 border-transparent"
@@ -372,7 +372,7 @@ function SessionContent() {
             {/* Generated Plots Tab */}
             <button
               onClick={() => setActiveTab("plots")}
-              className={`flex items-center gap-2 px-4 py-2 rounded-lg text-xs font-semibold uppercase tracking-wider transition-all duration-200 border cursor-pointer ${
+              className={`flex items-center gap-2 px-4 py-2 rounded-lg text-xs font-semibold uppercase tracking-wider transition-all duration-200 border whitespace-nowrap focus:outline-none focus-visible:ring-1 focus-visible:ring-indigo-400/50 cursor-pointer ${
                 activeTab === "plots"
                   ? "bg-emerald-500/10 text-emerald-400 border-emerald-500/20 shadow-[0_0_12px_rgba(16,185,129,0.15)]"
                   : "text-slate-400 hover:text-slate-200 hover:bg-slate-800/40 border-transparent"
@@ -395,7 +395,7 @@ function SessionContent() {
                 }
               }}
               disabled={phase !== "completed"}
-              className={`flex items-center gap-2 px-4 py-2 rounded-lg text-xs font-semibold uppercase tracking-wider transition-all duration-200 border ${
+              className={`flex items-center gap-2 px-4 py-2 rounded-lg text-xs font-semibold uppercase tracking-wider transition-all duration-200 border whitespace-nowrap focus:outline-none focus-visible:ring-1 focus-visible:ring-indigo-400/50 ${
                 phase !== "completed"
                   ? "text-slate-600 cursor-not-allowed border-transparent opacity-50"
                   : activeTab === "report"

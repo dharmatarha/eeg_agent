@@ -415,3 +415,10 @@ class TestFinalizeRun:
             f"output/{run_id}/sub-001_psd.png",
             f"output/{run_id}/sub-001_wpli.png",
         ]
+
+    def test_build_fallback_summary_contains_no_markdown_backticks(self):
+        """Fallback summary stays plain text without literal markdown backticks."""
+        summary = build_fallback_summary("PSD", "/mnt/data/ds004408", None, 3, 2)
+        assert "`" not in summary
+        assert "Analysis on ds004408" in summary
+

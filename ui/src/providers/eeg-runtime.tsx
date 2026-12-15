@@ -205,7 +205,7 @@ function buildHydratedMessages(runState: RunStateResponse): {
     let terminalMsg: string;
     if (wasPlanRejected) {
       terminalType = "rejected";
-      terminalMsg = "❌ Plan rejected by user.";
+      terminalMsg = "Plan rejected by user.";
     } else if (runState.cancelled) {
       terminalType = "cancelled";
       terminalMsg = "Run cancelled.";
@@ -214,8 +214,8 @@ function buildHydratedMessages(runState: RunStateResponse): {
         "⚠️ This run was interrupted (the backend process was terminated, likely due to an out-of-memory condition). The run cannot be resumed from this point — please start a new analysis.";
     } else {
       terminalMsg = runState.error
-        ? `❌ Run failed: ${runState.error}`
-        : "❌ This run failed.";
+        ? `Run failed: ${runState.error}`
+        : "This run failed.";
     }
     hydrated.push({
       id: nextId(),
@@ -575,6 +575,12 @@ export function EegRuntimeProvider({ children }: { children: ReactNode }) {
           clearReconnectTimer();
           setPhase("failed");
           setIsRunning(false);
+          if (event.summary !== undefined) {
+            setRunSummary(event.summary ?? null);
+          }
+          if (event.timestamp) {
+            setRunTimestamp(event.timestamp);
+          }
           addOrUpdateMessage({
             id,
             role: "assistant",
@@ -594,6 +600,12 @@ export function EegRuntimeProvider({ children }: { children: ReactNode }) {
           clearReconnectTimer();
           setPhase("failed");
           setIsRunning(false);
+          if (event.summary !== undefined) {
+            setRunSummary(event.summary ?? null);
+          }
+          if (event.timestamp) {
+            setRunTimestamp(event.timestamp);
+          }
           addOrUpdateMessage({
             id,
             role: "assistant",

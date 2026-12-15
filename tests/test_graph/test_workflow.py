@@ -548,3 +548,34 @@ def test_executor_node_sweeps_local_run_plots_when_inline_images_empty(mock_get_
     mock_sweep.assert_called_once_with(run_id)
     assert res["generated_plots"] == swept
 
+
+@patch("src.graph.workflow.get_executor_agent")
+def test_executor_node_and_extract_tool_trace_read_artifact_images_and_logs(mock_get_executor):
+    from langchain_core.messages import AIMessage, ToolMessage
+    from src.graph.workflow import executor_node, extract_tool_trace
+
+    ai_msg = AIMessage(
+        content="",
+        tool_calls=[{"name": "stateful_jupyter_exec", "args": {"code_string": "plot()"}, "id": "tc_art", "type": "tool_call"}],
+    )
+    tool_msg = ToolMessage(
+        content=json.dumps({"logs": "truncated...", "error": False, "image_count": 2}),
+        artifact={"images": ["art_img_1", "art_img_2"], "logs": "full complete log"},
+        name="stateful_jupyter_exec",
+        tool_call_id="tc_art",
+    )
+
+    _, blocks = extract_tool_trace([ai_msg, tool_msg])
+    assert len(blocks) == 1
+    assert blocks[0]["logs"] == "full complete log"
+
+    mock_agent = MagicMock()
+    mock_agent.invoke.return_value = {"messages": [ai_msg, tool_msg]}
+    mock_get_executor.return_value = mock_agent
+
+    res = executor_node({"analysis_plan": "Run"})
+    assert res["generated_plots"] == ["art_img_1", "art_img_2"]
+    assert res["execution_logs"] == ["full complete log"]
+    assert res["executed_code_blocks"][0]["logs"] == "full complete log"
+
+

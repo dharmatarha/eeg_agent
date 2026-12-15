@@ -5,6 +5,7 @@ import websocket
 import uuid
 import os
 import logging
+import re
 import threading
 import time
 from langchain_core.tools import tool
@@ -12,6 +13,28 @@ from langchain_core.tools import tool
 logger = logging.getLogger("eeg_agent.tools.jupyter_exec")
 
 from src import config
+
+_ANSI_ESCAPE_RE = re.compile(r"\x1b\[[0-9;?]*[A-Za-z]|\x1b\][^\x07]*(?:\x07|\x1b\\)")
+MAX_LLM_LOG_CHARS = 16000
+
+
+def _strip_ansi(text: str) -> str:
+    """Strip ANSI/VT100 terminal escape sequences from sandbox output logs."""
+    return _ANSI_ESCAPE_RE.sub("", text)
+
+
+def _truncate_llm_logs(logs: str, max_chars: int = MAX_LLM_LOG_CHARS) -> str:
+    """Bound logs sent to the Executor LLM while preserving head output and trailing tracebacks."""
+    if len(logs) <= max_chars:
+        return logs
+    head_chars = min(6000, max_chars // 2)
+    tail_chars = max(0, max_chars - head_chars)
+    omitted = len(logs) - head_chars - tail_chars
+    return (
+        f"{logs[:head_chars]}\n"
+        f"... [truncated {omitted} chars; full output retained in logs/artifacts] ...\n"
+        f"{logs[-tail_chars:]}"
+    )
 
 # Gateway configuration defaults (read dynamically via helpers below)
 GATEWAY_URL = config.get_val("sandbox.gateway_url", "GATEWAY_URL")
@@ -205,25 +228,30 @@ def get_or_create_kernel():
             logger.error("Failed to connect to Jupyter Kernel Gateway: %s", e)
             raise ConnectionError(f"Failed to connect to Jupyter Kernel Gateway: {e}")
 
-@tool
-def stateful_jupyter_exec(code_string: str) -> str:
+@tool(response_format="content_and_artifact")
+def stateful_jupyter_exec(code_string: str) -> tuple[str, dict]:
     """
     Execute Python code in the stateful Docker container.
     Use this to run MNE-Python commands.
     Data loaded in previous turns remains in memory.
-    Returns a JSON string containing the execution 'logs', boolean 'error' flag, and 'images' (list of base64 strings).
+    Returns a ToolMessage JSON summary containing 'logs', boolean 'error', and 'image_count'
+    while storing generated plot images and full logs in the message artifact for the UI and Critic.
     """
     logger.info("Received request to execute code in stateful Jupyter sandbox.")
     try:
         kid = get_or_create_kernel()
     except Exception as e:
         logger.error("Kernel lookup/creation failed: %s", e)
-        return json.dumps({
-            "logs": f"INFRASTRUCTURE ERROR (sandbox unavailable; do not retry code execution): {e}",
-            "error": True,
-            "infra_error": True,
-            "images": [],
-        })
+        err_logs = f"INFRASTRUCTURE ERROR (sandbox unavailable; do not retry code execution): {e}"
+        return (
+            json.dumps({
+                "logs": err_logs,
+                "error": True,
+                "infra_error": True,
+                "image_count": 0,
+            }),
+            {"images": [], "logs": err_logs},
+        )
         
     ws_gateway_url = _get_ws_gateway_url()
     token = _get_jupyter_token()
@@ -238,12 +266,16 @@ def stateful_jupyter_exec(code_string: str) -> str:
     except Exception as e:
         logger.error("WebSocket connection failed: %s", e)
         _reset_cached_kernel()
-        return json.dumps({
-            "logs": f"INFRASTRUCTURE ERROR (sandbox WebSocket unavailable): WebSocket connection failed: {e}",
-            "error": True,
-            "infra_error": True,
-            "images": [],
-        })
+        err_logs = f"INFRASTRUCTURE ERROR (sandbox WebSocket unavailable): WebSocket connection failed: {e}"
+        return (
+            json.dumps({
+                "logs": err_logs,
+                "error": True,
+                "infra_error": True,
+                "image_count": 0,
+            }),
+            {"images": [], "logs": err_logs},
+        )
     
     outputs = []
     images = []
@@ -370,14 +402,23 @@ def stateful_jupyter_exec(code_string: str) -> str:
         except Exception:
             pass
     logger.info("Jupyter sandbox execution complete. Success=%s.", not error_occurred)
-    
+
+    clean_logs = _strip_ansi("".join(outputs))
+    # Discard partial/blank inline figures emitted by failed execution cells
+    kept_images = [] if error_occurred else images
+    llm_logs = _truncate_llm_logs(clean_logs)
+
     response_obj = {
-        "logs": "".join(outputs),
+        "logs": llm_logs,
         "error": error_occurred,
-        "images": images
+        "image_count": len(kept_images),
     }
-    
-    return json.dumps(response_obj)
+    artifact_obj = {
+        "images": kept_images,
+        "logs": clean_logs,
+    }
+
+    return json.dumps(response_obj), artifact_obj
 
 
 def probe_sandbox_environment(force: bool = False) -> dict:
