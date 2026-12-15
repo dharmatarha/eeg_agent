@@ -1436,3 +1436,56 @@ class AsyncMock(MagicMock):
     async def __call__(self, *args, **kwargs):
         return super(AsyncMock, self).__call__(*args, **kwargs)
 
+
+def test_completed_state_hydrates_fallback_plots_when_checkpoint_empty(client, output_dir):
+    import base64
+    from src.web import server as srv
+    from src.web.db import insert_run
+
+    run_id = "run_20261215_fallback_plots"
+    insert_run(srv.DB_PATH, run_id, "2026-12-15T19:00:00", "PSD", "completed", True, "/mnt/data/a.fif")
+    run_out = output_dir / run_id
+    run_out.mkdir()
+    raw_png = b"\x89PNGsweptplot"
+    (run_out / "sub-001_psd.png").write_bytes(raw_png)
+    (run_out / "run_memory.json").write_text(
+        json.dumps({
+            "run_id": run_id,
+            "user_directive": "PSD",
+            "data_path": "/mnt/data/a.fif",
+            "is_approved": True,
+            "artifacts": {"plots": [f"output/{run_id}/sub-001_psd.png"]},
+        })
+    )
+
+    mock_graph = MagicMock()
+    mock_graph.get_state.return_value = MagicMock(
+        values={"user_directive": "PSD", "generated_plots": [], "is_approved": True}
+    )
+    with patch("src.web.server.build_workflow", return_value=mock_graph):
+        resp = client.get(f"/api/runs/{run_id}/state")
+    assert resp.status_code == 200
+    assert resp.json()["state"]["generated_plots"] == [base64.b64encode(raw_png).decode("utf-8")]
+
+    # Active run state exposes summary and timestamp before active_run clears
+    with patch.object(
+        srv,
+        "active_run",
+        {
+            "run_id": "run_active_summary",
+            "name": "live",
+            "timestamp": "2026-12-15T19:20:00",
+            "summary": "Live summary ready",
+            "phase": srv.RunPhase.COMPLETED,
+            "directive": "Analyze",
+            "container_data_path": "/mnt/data/a.fif",
+            "graph_app": None,
+            "graph_config": None,
+        },
+    ):
+        act_resp = client.get("/api/runs/run_active_summary/state")
+    assert act_resp.status_code == 200
+    assert act_resp.json()["summary"] == "Live summary ready"
+    assert act_resp.json()["timestamp"] == "2026-12-15T19:20:00"
+    assert act_resp.json()["state"]["user_directive"] == "Analyze"
+

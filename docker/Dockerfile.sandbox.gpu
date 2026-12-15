@@ -40,6 +40,10 @@ RUN mkdir -p /opt/mne_data /mnt/data /output \
     && useradd -m -u 1000 -s /bin/bash sandbox \
     && chown -R sandbox:sandbox /workspace /opt/mne_data /output
 
+# Enable inline PNG plot rendering inside Jupyter kernels while keeping Agg for plain scripts
+RUN mkdir -p /etc/ipython \
+    && printf "c.InteractiveShellApp.matplotlib = 'inline'\n" > /etc/ipython/ipython_config.py
+
 USER sandbox
 
 # Run Jupyter Kernel Gateway on start (enforces KG_AUTH_TOKEN when set)

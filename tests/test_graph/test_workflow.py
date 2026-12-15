@@ -1,3 +1,4 @@
+import json
 import pytest
 from unittest.mock import patch, MagicMock
 from src.graph.workflow import planner_node, executor_node, critic_node, critic_router
@@ -494,4 +495,56 @@ def test_critic_node_requests_cache_only_runtime_info(mock_probe, mock_get_criti
     mock_get_critic.return_value = MagicMock(return_value="APPROVE: clean.")
     critic_node({"execution_logs": [], "generated_plots": []})
     mock_probe.assert_called_once_with(cache_only=True)
+
+
+@patch("src.graph.workflow.get_executor_agent")
+def test_executor_node_fails_fast_on_sandbox_infra_error(mock_get_executor):
+    from langchain_core.messages import ToolMessage
+    from src.graph.workflow import executor_node
+
+    infra_msg = MagicMock(spec=ToolMessage)
+    infra_msg.type = "tool"
+    infra_msg.name = "stateful_jupyter_exec"
+    infra_msg.content = json.dumps({
+        "logs": "INFRASTRUCTURE ERROR: HTTP Error 403: Forbidden",
+        "images": [],
+        "error": True,
+        "infra_error": True,
+    })
+
+    mock_agent = MagicMock()
+    mock_agent.invoke.return_value = {"messages": [infra_msg]}
+    mock_get_executor.return_value = mock_agent
+
+    with pytest.raises(RuntimeError, match="infrastructure error"):
+        executor_node({"analysis_plan": "Run"})
+
+
+@patch("src.graph.workflow.get_executor_agent")
+def test_executor_node_sweeps_local_run_plots_when_inline_images_empty(mock_get_executor, tmp_path):
+    from langchain_core.messages import ToolMessage
+    from src.graph.workflow import executor_node, _sweep_local_run_plots
+
+    run_id = "run_20261215_sweep"
+    run_out = tmp_path / run_id
+    run_out.mkdir()
+    (run_out / "sub-001_psd.png").write_bytes(b"\x89PNGdiskplot")
+
+    swept = _sweep_local_run_plots(run_id, output_base_dir=str(tmp_path))
+    assert len(swept) == 1
+    assert swept[0] != ""
+
+    ok_msg = MagicMock(spec=ToolMessage)
+    ok_msg.type = "tool"
+    ok_msg.name = "stateful_jupyter_exec"
+    ok_msg.content = json.dumps({"logs": "saved", "images": [], "error": False})
+
+    mock_agent = MagicMock()
+    mock_agent.invoke.return_value = {"messages": [ok_msg]}
+    mock_get_executor.return_value = mock_agent
+
+    with patch("src.graph.workflow._sweep_local_run_plots", return_value=swept) as mock_sweep:
+        res = executor_node({"analysis_plan": "Run"}, config={"configurable": {"thread_id": run_id}})
+    mock_sweep.assert_called_once_with(run_id)
+    assert res["generated_plots"] == swept
 

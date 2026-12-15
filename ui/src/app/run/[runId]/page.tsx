@@ -87,7 +87,7 @@ function SessionContent() {
 
   const lastStatusMessage = [...messages]
     .reverse()
-    .find((m) => m.type === "status");
+    .find((m) => m.type === "status" && (!m.metadata?.phase || m.metadata.phase === phase));
   const firstDirective = messages.find((m) => m.type === "user_submission")?.content;
 
   // Connect on mount
@@ -104,12 +104,16 @@ function SessionContent() {
       .catch(() => {});
   }, []);
 
-  // Auto-switch tabs and refresh sidebar based on phase transitions
+  // Refresh sidebar on phase transitions or when summary arrives
   /* eslint-disable react-hooks/set-state-in-effect */
   useEffect(() => {
-    if (phase) {
+    if (phase || runSummary) {
       setSidebarRefreshKey((k) => k + 1);
     }
+  }, [phase, runSummary]);
+
+  // Auto-switch tabs based on phase transitions
+  useEffect(() => {
     if (phase === "completed" || (phase === "failed" && !planRejected)) {
       setActiveTab("summary");
     } else if (phase === "failed" && planRejected) {

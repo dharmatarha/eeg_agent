@@ -15,6 +15,18 @@ interface RunHistoryProps {
   refreshKey?: number;
 }
 
+const ACTIVE_STATUS_LABELS: Record<string, string> = {
+  ingest: "Ingesting",
+  planner: "Planning",
+  awaiting_hitl: "Awaiting HITL",
+  executor: "Executing",
+  critic: "Reviewing",
+};
+
+function formatActiveStatus(status: string): string {
+  return ACTIVE_STATUS_LABELS[status] ?? status.replaceAll("_", " ");
+}
+
 export function RunHistory({ refreshKey = 0 }: RunHistoryProps) {
   const router = useRouter();
   const pathname = usePathname();
@@ -201,8 +213,8 @@ export function RunHistory({ refreshKey = 0 }: RunHistoryProps) {
                     <span className="text-slate-200 font-medium text-xs truncate group-hover:text-indigo-300 transition-colors">
                       {run.name || run.run_id}
                     </span>
-                    <span className="text-[10px] font-medium px-1.5 py-0.5 rounded bg-emerald-500/10 text-emerald-400 border border-emerald-500/20 capitalize whitespace-nowrap">
-                      {run.status.replace("_", " ")}
+                    <span className="text-[10px] font-medium px-1.5 py-0.5 rounded bg-emerald-500/10 text-emerald-400 border border-emerald-500/20 whitespace-nowrap">
+                      {formatActiveStatus(run.status)}
                     </span>
                   </div>
                   {run.name && (

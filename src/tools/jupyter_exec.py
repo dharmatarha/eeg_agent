@@ -218,7 +218,12 @@ def stateful_jupyter_exec(code_string: str) -> str:
         kid = get_or_create_kernel()
     except Exception as e:
         logger.error("Kernel lookup/creation failed: %s", e)
-        return json.dumps({"logs": str(e), "error": True, "images": []})
+        return json.dumps({
+            "logs": f"INFRASTRUCTURE ERROR (sandbox unavailable; do not retry code execution): {e}",
+            "error": True,
+            "infra_error": True,
+            "images": [],
+        })
         
     ws_gateway_url = _get_ws_gateway_url()
     token = _get_jupyter_token()
@@ -233,7 +238,12 @@ def stateful_jupyter_exec(code_string: str) -> str:
     except Exception as e:
         logger.error("WebSocket connection failed: %s", e)
         _reset_cached_kernel()
-        return json.dumps({"logs": f"WebSocket connection failed: {e}", "error": True, "images": []})
+        return json.dumps({
+            "logs": f"INFRASTRUCTURE ERROR (sandbox WebSocket unavailable): WebSocket connection failed: {e}",
+            "error": True,
+            "infra_error": True,
+            "images": [],
+        })
     
     outputs = []
     images = []

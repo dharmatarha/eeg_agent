@@ -13,6 +13,7 @@ export interface RunStateResponse {
   run_id: string;
   name?: string | null;
   summary?: string | null;
+  timestamp?: string | null;
   phase: string;
   state?: {
     user_directive?: string;

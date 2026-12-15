@@ -9,6 +9,7 @@ output artifacts (final report, pipeline script, plots, run memory).
 import os
 import re
 import base64
+import hashlib
 import json
 import logging
 from datetime import datetime
@@ -218,6 +219,7 @@ def finalize_run(
     # --- Save Base64 plots to disk ---
     generated_plots = state_data.get("generated_plots", [])
     plot_files = []
+    seen_hashes: set[str] = set()
     for idx, img_b64 in enumerate(generated_plots):
         try:
             cleaned_b64 = re.sub(r"^data:image/[^;]+;base64,", "", str(img_b64).strip(), flags=re.IGNORECASE)
@@ -227,9 +229,32 @@ def finalize_run(
             with open(filepath, "wb") as f_img:
                 f_img.write(img_data)
             plot_files.append(filename)
+            seen_hashes.add(hashlib.sha256(img_data).hexdigest())
             logger.info("Saved generated plot: %s", filepath)
         except Exception as e:
             logger.error("Failed to save plot %d: %s", idx, e)
+
+    # Sweep any image files written directly to output_dir (e.g. fig.savefig) not already captured
+    allowed_plot_exts = {".png", ".jpg", ".jpeg", ".webp"}
+    if os.path.isdir(output_dir):
+        for fname in sorted(os.listdir(output_dir)):
+            if fname in plot_files:
+                continue
+            ext = os.path.splitext(fname.lower())[1]
+            if ext not in allowed_plot_exts:
+                continue
+            fpath = os.path.join(output_dir, fname)
+            if os.path.islink(fpath) or not os.path.isfile(fpath):
+                continue
+            try:
+                with open(fpath, "rb") as f_existing:
+                    digest = hashlib.sha256(f_existing.read()).hexdigest()
+                if digest not in seen_hashes:
+                    seen_hashes.add(digest)
+                    plot_files.append(fname)
+                    logger.info("Included disk-saved plot artifact: %s", fpath)
+            except OSError as e:
+                logger.warning("Could not read disk plot %s: %s", fpath, e)
 
     # --- Compile successful code blocks into analysis_pipeline.py ---
     executed_code_blocks = state_data.get("executed_code_blocks", [])

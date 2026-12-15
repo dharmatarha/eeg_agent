@@ -835,12 +835,12 @@ async def run_execution_loop(run_id: str):
             await broadcast_event({"type": "plan_ready", "plan": plan_text})
 
             # --- Phase 2: HITL — wait for user decision ---
+            run["hitl_event"].clear()
             run["phase"] = RunPhase.AWAITING_HITL
             update_run_status(DB_PATH, run_id, RunPhase.AWAITING_HITL.value)
             await broadcast_event({"type": "hitl_required", "plan": plan_text})
 
             # Wait for the HITL event to be set (triggered from WS client or REST call)
-            run["hitl_event"].clear()
             await run["hitl_event"].wait()
 
             # Check if cancelled while waiting
@@ -882,6 +882,7 @@ async def run_execution_loop(run_id: str):
             # If user provided feedback, loop back to the Planner agent
             feedback = (hitl_decision.get("feedback") or "").strip()
             if feedback:
+                run["hitl_decision"] = None
                 logger.info("User requested changes on plan. Routing back to planner node.")
                 graph_app.update_state(
                     {"configurable": {"thread_id": run_id}},
@@ -1010,6 +1011,7 @@ async def run_execution_loop(run_id: str):
                 if not is_approved:
                     if not cb.saw_chain_events:
                         run["phase"] = RunPhase.EXECUTING
+                    update_run_status(DB_PATH, run_id, RunPhase.EXECUTING.value)
                     await broadcast_event(
                         {
                             "type": "status",
@@ -1066,6 +1068,7 @@ async def run_execution_loop(run_id: str):
         await asyncio.to_thread(prune_intermediate_checkpoints, DB_PATH, run_id)
         update_run_status(DB_PATH, run_id, RunPhase.COMPLETED.value, is_approved=result.get("is_approved"))
 
+        run["summary"] = result.get("summary")
         if result.get("summary"):
             update_run_summary(DB_PATH, run_id, result["summary"])
 
@@ -1074,6 +1077,10 @@ async def run_execution_loop(run_id: str):
                 "type": "completed",
                 "thread_id": run_id,
                 "summary": result.get("summary"),
+                "is_approved": result.get("is_approved"),
+                "data_path": run.get("container_data_path"),
+                "directive": run.get("directive"),
+                "timestamp": run.get("timestamp"),
                 "artifacts": {
                     "report": "final_report.md" if result.get("report_path") else None,
                     "pipeline": "analysis_pipeline.py" if result.get("pipeline_path") else None,
@@ -1199,9 +1206,11 @@ async def create_run(req: CreateRunRequest):
         }
 
         # Register the active run under INGEST phase
+        run_iso_timestamp = datetime.now().isoformat()
         active_run = {
             "run_id": thread_id,
             "name": clean_name,
+            "timestamp": run_iso_timestamp,
             "directive": req.directive,
             "data_path": data_path,
             "container_data_path": container_data_path,
@@ -1228,7 +1237,7 @@ async def create_run(req: CreateRunRequest):
         insert_run(
             db_path=DB_PATH,
             run_id=thread_id,
-            timestamp=datetime.now().isoformat(),
+            timestamp=run_iso_timestamp,
             directive=req.directive,
             status=RunPhase.INGEST.value,
             is_approved=None,
@@ -1275,14 +1284,47 @@ async def rename_run(run_id: str, req: UpdateRunRequest):
     return JSONResponse(content={"run_id": resolved_id, "name": clean_name})
 
 
+def _load_fallback_plots_from_memory(resolved_id: str, run_dir: str, memory: dict) -> list[str]:
+    """Read confined Base64 plots referenced in `run_memory.json` when checkpoint plots are empty."""
+    import base64
+
+    plots: list[str] = []
+    artifacts = memory.get("artifacts", {})
+    plot_paths = artifacts.get("plots", [])
+    real_run_dir = os.path.realpath(os.path.abspath(run_dir))
+    real_output_dir = os.path.realpath(os.path.abspath(OUTPUT_DIR))
+    for p in plot_paths:
+        if not isinstance(p, str) or not p.strip() or os.path.isabs(p):
+            logger.warning("Skipping disallowed fallback plot path in %s: %r", resolved_id, p)
+            continue
+        norm_p = p.replace("\\", "/")
+        if norm_p.startswith("output/"):
+            candidate = os.path.join(real_output_dir, norm_p[len("output/"):])
+        else:
+            candidate = os.path.join(real_run_dir, norm_p)
+        full_p = os.path.realpath(os.path.abspath(candidate))
+        try:
+            in_run_dir = os.path.commonpath([real_run_dir, full_p]) == real_run_dir and full_p != real_run_dir
+        except ValueError:
+            in_run_dir = False
+        if not in_run_dir:
+            logger.warning("Blocked out-of-bounds fallback plot path in %s: %s", resolved_id, p)
+            continue
+        if os.path.isfile(full_p):
+            try:
+                with open(full_p, "rb") as f_img:
+                    plots.append(base64.b64encode(f_img.read()).decode("utf-8"))
+            except Exception:
+                pass
+    return plots
+
+
 def _hydrate_non_active_run_state(resolved_id: str, run_dir: str) -> Optional[dict]:
     """Hydrate state payload for a completed or failed run synchronously (run in worker thread)."""
     run_record = get_run_by_id(DB_PATH, resolved_id)
 
     memory_path = os.path.join(run_dir, "run_memory.json")
     if os.path.exists(memory_path):
-        import base64
-
         with open(memory_path, "r", encoding="utf-8") as f:
             memory = json.load(f)
 
@@ -1300,35 +1342,13 @@ def _hydrate_non_active_run_state(resolved_id: str, run_dir: str) -> Optional[di
         except Exception as e:
             logger.error("Failed to retrieve completed run state from DB for run %s: %s", resolved_id, e)
 
+        if state_values and not state_values.get("generated_plots"):
+            fallback_plots = _load_fallback_plots_from_memory(resolved_id, run_dir, memory)
+            if fallback_plots:
+                state_values["generated_plots"] = fallback_plots
+
         if not state_values:
-            plots = []
-            artifacts = memory.get("artifacts", {})
-            plot_paths = artifacts.get("plots", [])
-            real_run_dir = os.path.realpath(os.path.abspath(run_dir))
-            real_output_dir = os.path.realpath(os.path.abspath(OUTPUT_DIR))
-            for p in plot_paths:
-                if not isinstance(p, str) or not p.strip() or os.path.isabs(p):
-                    logger.warning("Skipping disallowed fallback plot path in %s: %r", resolved_id, p)
-                    continue
-                norm_p = p.replace("\\", "/")
-                if norm_p.startswith("output/"):
-                    candidate = os.path.join(real_output_dir, norm_p[len("output/"):])
-                else:
-                    candidate = os.path.join(real_run_dir, norm_p)
-                full_p = os.path.realpath(os.path.abspath(candidate))
-                try:
-                    in_run_dir = os.path.commonpath([real_run_dir, full_p]) == real_run_dir and full_p != real_run_dir
-                except ValueError:
-                    in_run_dir = False
-                if not in_run_dir:
-                    logger.warning("Blocked out-of-bounds fallback plot path in %s: %s", resolved_id, p)
-                    continue
-                if os.path.isfile(full_p):
-                    try:
-                        with open(full_p, "rb") as f_img:
-                            plots.append(base64.b64encode(f_img.read()).decode("utf-8"))
-                    except Exception:
-                        pass
+            plots = _load_fallback_plots_from_memory(resolved_id, run_dir, memory)
 
             code_blocks = []
             pipeline_path = os.path.join(run_dir, "analysis_pipeline.py")
@@ -1454,19 +1474,25 @@ async def get_run_state(run_id: str):
         result = {
             "run_id": resolved_id,
             "name": active_run.get("name"),
-            "summary": None,
+            "timestamp": active_run.get("timestamp"),
+            "summary": active_run.get("summary"),
             "phase": active_run["phase"],
+            "state": {
+                "user_directive": active_run.get("directive", ""),
+                "data_path": active_run.get("container_data_path", ""),
+            },
         }
         if active_run["graph_app"] and active_run["graph_config"]:
             try:
                 state = await asyncio.to_thread(
                     active_run["graph_app"].get_state, active_run["graph_config"]
                 )
-                result["state"] = {
-                    k: v
-                    for k, v in state.values.items()
-                    if k not in ("reference_run",)  # Skip large fields
-                }
+                if state and state.values:
+                    result["state"] = {
+                        k: v
+                        for k, v in state.values.items()
+                        if k not in ("reference_run",)  # Skip large fields
+                    }
             except Exception:
                 pass
         return JSONResponse(content=result)

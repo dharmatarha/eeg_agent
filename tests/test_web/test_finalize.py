@@ -389,3 +389,29 @@ class TestFinalizeRun:
         assert memory["code_block_count"] == 1
         assert result["plot_files"] == ["plot_1.png"]
         assert os.path.getsize(os.path.join(result["output_dir"], "plot_1.png")) == len(tiny_png)
+
+    def test_sweeps_disk_saved_plots_when_generated_plots_empty(self, mock_app_and_state, tmp_path):
+        """Disk-saved PNGs in output/<run_id>/ are included in plot_files and run_memory.json."""
+        app, state = mock_app_and_state
+        state["generated_plots"] = []
+        run_id = "test_run_sweep_014"
+        run_out = tmp_path / run_id
+        run_out.mkdir()
+        (run_out / "sub-001_psd.png").write_bytes(b"\x89PNGpsd")
+        (run_out / "sub-001_wpli.png").write_bytes(b"\x89PNGwpli")
+
+        result = finalize_run(
+            app,
+            {"configurable": {"thread_id": run_id}},
+            run_id,
+            "Disk plot sweep test",
+            output_base_dir=str(tmp_path),
+        )
+        with open(result["memory_path"], "r", encoding="utf-8") as f:
+            mem = json.load(f)
+
+        assert result["plot_files"] == ["sub-001_psd.png", "sub-001_wpli.png"]
+        assert mem["artifacts"]["plots"] == [
+            f"output/{run_id}/sub-001_psd.png",
+            f"output/{run_id}/sub-001_wpli.png",
+        ]
