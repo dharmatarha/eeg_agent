@@ -422,3 +422,31 @@ class TestFinalizeRun:
         assert "`" not in summary
         assert "Analysis on ds004408" in summary
 
+    def test_finalize_escapes_docstring_and_markdown_fences_and_strips_ansi(self, mock_app_and_state, tmp_path):
+        """Generated script compiles even with triple quotes in directive, and report fences/ANSI are clean."""
+        app, state = mock_app_and_state
+        state["executed_code_blocks"] = [
+            {
+                "code": 'md = """\n```python\nprint(1)\n```\n"""',
+                "logs": "\x1b[31mError line\x1b[0m\n```fence```\n",
+                "error": False,
+                "iteration": 1,
+            }
+        ]
+        result = finalize_run(
+            app,
+            {"configurable": {"thread_id": "test_run_escape_015"}},
+            "test_run_escape_015",
+            'Analyze """triple quotes""" safely\\',
+            output_base_dir=str(tmp_path),
+        )
+        with open(result["pipeline_path"], "r", encoding="utf-8") as f_py:
+            pipeline_src = f_py.read()
+        compile(pipeline_src, result["pipeline_path"], "exec")
+
+        with open(result["report_path"], "r", encoding="utf-8") as f_rep:
+            report_md = f_rep.read()
+        assert "\x1b" not in report_md
+        assert "````" in report_md
+
+

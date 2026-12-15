@@ -15,6 +15,8 @@ from langchain_core.tools import tool
 
 logger = logging.getLogger("eeg_agent.tools.dataset_explorer")
 
+MAX_READ_BYTES = 65536
+
 @tool
 def dataset_explorer(action: str, path: str, pattern: str = None, max_bytes: int = 8192) -> str:
     """
@@ -75,8 +77,16 @@ def dataset_explorer(action: str, path: str, pattern: str = None, max_bytes: int
             return json.dumps({"error": f"Path is not a valid file: {path}"})
             
         try:
+            try:
+                requested_bytes = int(max_bytes)
+            except (TypeError, ValueError):
+                requested_bytes = 8192
+            if requested_bytes <= 0:
+                requested_bytes = 8192
+            safe_max_bytes = max(1, min(requested_bytes, MAX_READ_BYTES))
+
             with open(resolved_path, "rb") as f:
-                raw_bytes = f.read(max_bytes)
+                raw_bytes = f.read(safe_max_bytes)
 
             content = raw_bytes.decode("utf-8", errors="replace")
             file_size = os.path.getsize(resolved_path)

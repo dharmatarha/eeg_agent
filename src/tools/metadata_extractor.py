@@ -104,10 +104,14 @@ def metadata_extractor(file_path: str) -> str:
                 except Exception as vmrk_err:
                     logger.warning("Failed to parse sidecar vmrk file: %s", vmrk_err)
 
+        sorted_annotations = sorted(str(a) for a in unique_desc)
+        limited_triggers = dict(sorted(events_dict.items())[:50])
+
         metadata = {
             "file_path": reported_path,
             "file_format": os.path.splitext(reported_path)[1].upper(),
-            "ch_names": raw.ch_names,
+            "ch_names": raw.ch_names[:64],
+            "ch_names_truncated": len(raw.ch_names) > 64,
             "n_channels": len(raw.ch_names),
             "sfreq": raw.info.get('sfreq', None),
             "highpass": raw.info.get('highpass', None),
@@ -116,8 +120,9 @@ def metadata_extractor(file_path: str) -> str:
             "eeg_channels": eeg_channels[:20],
             "eog_channels": eog_channels,
             "stim_channels": stim_channels,
-            "annotations": unique_desc,
-            "digital_triggers": events_dict
+            "annotations": sorted_annotations[:50],
+            "annotations_truncated": len(sorted_annotations) > 50,
+            "digital_triggers": limited_triggers,
         }
             
         logger.info(

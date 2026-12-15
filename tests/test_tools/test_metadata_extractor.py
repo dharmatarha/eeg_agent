@@ -167,3 +167,25 @@ def test_metadata_extractor_reports_container_path_not_host_path(mock_read_raw, 
     assert res["file_format"] == ".FIF"
     mock_raw.close.assert_called_once()
 
+
+@patch("mne.io.read_raw")
+def test_metadata_extractor_caps_ch_names_and_annotations(mock_read_raw, tmp_path, monkeypatch):
+    monkeypatch.setenv("EEG_DATA_DIR", str(tmp_path))
+    eeg_file = tmp_path / "dense.fif"
+    eeg_file.write_bytes(b"fake")
+
+    mock_raw = MagicMock()
+    mock_raw.ch_names = [f"Ch{i:03d}" for i in range(128)]
+    mock_raw.info = {"sfreq": 512.0}
+    mock_raw.annotations = MagicMock()
+    mock_raw.annotations.description = [f"Ev{i:03d}" for i in range(80)]
+    mock_read_raw.return_value = mock_raw
+
+    res = json.loads(metadata_extractor.invoke({"file_path": str(eeg_file)}))
+    assert res["n_channels"] == 128
+    assert len(res["ch_names"]) == 64
+    assert res["ch_names_truncated"] is True
+    assert len(res["annotations"]) == 50
+    assert res["annotations_truncated"] is True
+
+

@@ -21,6 +21,9 @@ from src.agents.llm_factory import get_embeddings
 
 logger = logging.getLogger("eeg_agent.tools.rag_search")
 
+MAX_RAG_DOC_CHARS = 6000
+MAX_RAG_TOTAL_CHARS = 20000
+
 _RAG_CACHE_LOCK = threading.Lock()
 _RAG_CACHE: dict[tuple, dict[str, Any]] = {}
 
@@ -139,9 +142,12 @@ def scientific_rag(query: str, paradigm: str = "", target: str = "both") -> str:
                 results_text.append("=== Scientific Methods Findings ===")
                 for i, doc in enumerate(methods_results):
                     summary = doc.metadata.get("global_summary", "No summary available.")
+                    excerpt = doc.page_content or ""
+                    if len(excerpt) > MAX_RAG_DOC_CHARS:
+                        excerpt = excerpt[:MAX_RAG_DOC_CHARS] + "\n... [truncated]"
                     results_text.append(
                         f"--- Document {i+1} ---\nGlobal Summary: {summary}\n"
-                        f"Relevant Excerpt:\n{doc.page_content}\n"
+                        f"Relevant Excerpt:\n{excerpt}\n"
                     )
 
         # 2. Search API Documentation (Parent-Child Hierarchical)
@@ -156,8 +162,11 @@ def scientific_rag(query: str, paradigm: str = "", target: str = "both") -> str:
                 if api_results:
                     results_text.append("=== MNE-Python API Documentation ===")
                     for i, doc in enumerate(api_results[:api_k]):
+                        doc_text = doc.page_content or ""
+                        if len(doc_text) > MAX_RAG_DOC_CHARS:
+                            doc_text = doc_text[:MAX_RAG_DOC_CHARS] + "\n... [truncated]"
                         results_text.append(
-                            f"--- API Reference {i+1} ---\n{doc.page_content}\n"
+                            f"--- API Reference {i+1} ---\n{doc_text}\n"
                         )
             else:
                 logger.warning(
@@ -171,7 +180,10 @@ def scientific_rag(query: str, paradigm: str = "", target: str = "both") -> str:
                 "Proceed with standard heuristics or ask the user."
             )
 
-        return "\n".join(results_text)
+        combined = "\n".join(results_text)
+        if len(combined) > MAX_RAG_TOTAL_CHARS:
+            combined = combined[:MAX_RAG_TOTAL_CHARS] + "\n... [truncated RAG output to fit context window]"
+        return combined
 
     except Exception as e:
         logger.error("Error querying the Vector DB: %s", e, exc_info=True)

@@ -447,10 +447,18 @@ function SessionContent() {
             <div className="h-full overflow-y-auto p-6 space-y-4 max-w-5xl mx-auto">
               {codeBlocks.length === 0 ? (
                 <div className="flex flex-col items-center justify-center h-64 text-slate-500 text-sm space-y-3">
-                  <div className="h-8 w-8 rounded-full border border-dashed border-slate-600 animate-pulse flex items-center justify-center">
+                  <div
+                    className={`h-8 w-8 rounded-full border border-dashed border-slate-600 flex items-center justify-center ${
+                      isFinished ? "" : "animate-pulse"
+                    }`}
+                  >
                     <Terminal className="w-4 h-4 text-slate-500" />
                   </div>
-                  <p>Waiting for code execution to start...</p>
+                  <p>
+                    {isFinished
+                      ? "No code was executed for this run."
+                      : "Waiting for code execution to start..."}
+                  </p>
                 </div>
               ) : (
                 codeBlocks.map((block) => (

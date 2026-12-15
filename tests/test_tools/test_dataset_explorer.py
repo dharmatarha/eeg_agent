@@ -161,3 +161,20 @@ def test_dataset_explorer_verify_consistency_uppercase_extensions(mock_read_raw,
     res = json.loads(dataset_explorer.invoke({"action": "verify_consistency", "path": str(d)}))
     assert res["total_files_found"] == 2
     assert res["is_consistent"] is True
+
+
+def test_dataset_explorer_clamps_negative_and_oversized_max_bytes(tmp_path, monkeypatch):
+    monkeypatch.setenv("EEG_DATA_DIR", str(tmp_path))
+    big_file = tmp_path / "README.txt"
+    big_file.write_text("X" * 80000, encoding="utf-8")
+
+    # Negative max_bytes must NOT read the whole file (falls back to 8192)
+    res_neg = json.loads(dataset_explorer.invoke({"action": "read", "path": str(big_file), "max_bytes": -1}))
+    assert res_neg["read_bytes"] == 8192
+    assert res_neg["truncated"] is True
+
+    # Huge max_bytes is clamped to MAX_READ_BYTES (65536)
+    res_huge = json.loads(dataset_explorer.invoke({"action": "read", "path": str(big_file), "max_bytes": 9999999}))
+    assert res_huge["read_bytes"] == 65536
+    assert res_huge["truncated"] is True
+

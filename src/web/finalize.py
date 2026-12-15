@@ -21,6 +21,36 @@ from src.utils.llm_output import normalize_llm_text
 logger = logging.getLogger("eeg_agent.finalize")
 
 AUDIT_APPENDIX_MARKER = "<!-- AUDIT_APPENDIX_START -->"
+_ANSI_ESCAPE_RE = re.compile(r"\x1b\[[0-9;?]*[A-Za-z]|\x1b\][^\x07]*(?:\x07|\x1b\\)")
+MAX_REPORT_LOG_CHARS = 20000
+
+
+def _sanitize_docstring_text(text: str) -> str:
+    """Escape backslashes and triple quotes so generated Python docstrings remain valid without warnings."""
+    return str(text or "").replace("\\", "\\\\").replace('"""', '\\"\\"\\"')
+
+
+def _format_fenced_block(content: str, lang: str = "") -> str:
+    """Wrap `content` in a Markdown code fence longer than any backtick run inside `content`."""
+    runs = re.findall(r"`+", content or "")
+    fence_len = max([3, *(len(r) + 1 for r in runs)])
+    fence = "`" * fence_len
+    return f"{fence}{lang}\n{content}\n{fence}\n"
+
+
+def _clean_report_logs(logs: str, max_chars: int = MAX_REPORT_LOG_CHARS) -> str:
+    """Strip ANSI escape codes and bound verbose block logs written into final_report.md."""
+    cleaned = _ANSI_ESCAPE_RE.sub("", logs or "").strip()
+    if len(cleaned) <= max_chars:
+        return cleaned
+    head_chars = max_chars // 2
+    tail_chars = max(0, max_chars - head_chars)
+    omitted = len(cleaned) - head_chars - tail_chars
+    return (
+        f"{cleaned[:head_chars]}\n"
+        f"... [truncated {omitted} chars from report log] ...\n"
+        f"{cleaned[-tail_chars:]}"
+    )
 
 
 def _clean_html_details(md: str) -> str:
@@ -280,8 +310,8 @@ def finalize_run(
         with open(pipeline_path, "w", encoding="utf-8") as f_py:
             f_py.write("#!/usr/bin/env python\n")
             f_py.write('"""\nGenerated EEG Analysis Pipeline\n')
-            f_py.write(f"Session Thread ID: {thread_id}\n")
-            f_py.write(f"User Directive: {directive}\n")
+            f_py.write(f"Session Thread ID: {_sanitize_docstring_text(thread_id)}\n")
+            f_py.write(f"User Directive: {_sanitize_docstring_text(directive)}\n")
             if state_data.get("retry_count", 0) > 0:
                 f_py.write("Note: Earlier iterations' non-duplicate successful blocks are retained for stateful variable continuity.\n")
             f_py.write('"""\n\n')
@@ -330,9 +360,8 @@ def finalize_run(
         f.write("### 1. User Directive & Raw Metadata\n")
         f.write(f"**Directive:** {directive}\n\n")
         f.write("#### Extracted Metadata:\n")
-        f.write("```json\n")
-        f.write(state_data.get("raw_metadata", "{}"))
-        f.write("\n```\n\n")
+        f.write(_format_fenced_block(state_data.get("raw_metadata", "{}"), "json"))
+        f.write("\n")
 
         f.write("### 2. Analysis Plan Executed\n")
         f.write(state_data.get("analysis_plan", "No plan generated."))
@@ -368,13 +397,11 @@ def finalize_run(
                 iteration = block.get("iteration")
                 iter_suffix = f" [Iteration {iteration}]" if iteration else ""
                 f.write(f"#### Block {idx + 1}{iter_suffix} ({status_str})\n")
-                f.write("```python\n")
-                f.write(block.get("code", ""))
-                f.write("\n```\n")
+                f.write(_format_fenced_block(block.get("code", ""), "python"))
                 f.write("##### Output logs:\n")
-                f.write("```\n")
-                f.write(block.get("logs", "").strip() or "No output.")
-                f.write("\n```\n\n")
+                cleaned_logs = _clean_report_logs(block.get("logs", "")) or "No output."
+                f.write(_format_fenced_block(cleaned_logs))
+                f.write("\n")
 
     logger.info("Report saved to %s", report_path)
 

@@ -75,6 +75,9 @@ class AgentProgressCallbackHandler(BaseCallbackHandler):
         self.saw_chain_events = False
         self.streamed_code_blocks: list[dict] = []
         self.streamed_plots: list[str] = []
+        self.iter_blocks_streamed = 0
+        self.iter_plots_streamed = 0
+        self.iter_streamed_plots: list[str] = []
 
     def _broadcast(self, event: dict):
         if self.loop.is_running():
@@ -238,16 +241,19 @@ class AgentProgressCallbackHandler(BaseCallbackHandler):
                     "error": error,
                 })
                 self.code_block_index += 1
+                self.iter_blocks_streamed += 1
 
                 # Record & broadcast plots immediately
                 for img in images:
                     self.streamed_plots.append(img)
+                    self.iter_streamed_plots.append(img)
                     self._broadcast({
                         "type": "plot",
                         "index": self.plot_index,
                         "base64": img,
                     })
                     self.plot_index += 1
+                    self.iter_plots_streamed += 1
 
                 self._broadcast({
                     "type": "status",
@@ -293,6 +299,9 @@ class AgentProgressCallbackHandler(BaseCallbackHandler):
                 })
         elif node_name == "executor":
             self.saw_chain_events = True
+            self.iter_blocks_streamed = 0
+            self.iter_plots_streamed = 0
+            self.iter_streamed_plots = []
             if active_run.get("phase") != RunPhase.EXECUTING:
                 active_run["phase"] = RunPhase.EXECUTING
 
@@ -742,10 +751,36 @@ async def _cancel_active_run(run_id: str, reason: str = "Run cancelled by user."
     cancel_ev = run.get("cancel_event")
     if cancel_ev is not None:
         cancel_ev.set()
-    await _broadcast_to_run(
-        run,
-        {"type": "cancelled", "thread_id": resolved_id, "message": reason},
+
+    ok_code_count, plot_count = await asyncio.to_thread(
+        _persist_partial_run_artifacts,
+        run.get("graph_app"),
+        resolved_id,
+        run.get("callback_handler"),
     )
+    fallback_summary = None
+    if run.get("directive") or ok_code_count or plot_count:
+        fallback_summary = build_fallback_summary(
+            directive=run.get("directive", ""),
+            data_path=run.get("container_data_path", ""),
+            is_approved=None,
+            code_count=ok_code_count,
+            plot_count=plot_count,
+        )
+        run["summary"] = fallback_summary
+        update_run_summary(DB_PATH, resolved_id, fallback_summary)
+
+    cancel_payload: dict[str, Any] = {
+        "type": "cancelled",
+        "thread_id": resolved_id,
+        "message": reason,
+    }
+    if fallback_summary is not None:
+        cancel_payload["summary"] = fallback_summary
+    if run.get("timestamp") is not None:
+        cancel_payload["timestamp"] = run.get("timestamp")
+
+    await _broadcast_to_run(run, cancel_payload)
     await _close_run_websockets(run, code=1000)
     if run.get("task"):
         run["task"].cancel()
@@ -783,13 +818,17 @@ def _persist_partial_run_artifacts(
         logger.debug("Could not read checkpoint state before partial artifact persist for %s: %s", run_id, e)
 
     streamed_blocks = list(cb.streamed_code_blocks)
-    streamed_plots = list(cb.streamed_plots)
+    # Prefer current iteration's plots so Critic retries do not concatenate prior attempts
+    candidate_plots = list(cb.iter_streamed_plots) if cb.iter_streamed_plots else list(cb.streamed_plots)
     update_payload: dict[str, Any] = {}
     if len(streamed_blocks) > len(existing_blocks):
         # executed_code_blocks uses operator.add in AgentState, so only append unseen tail
         update_payload["executed_code_blocks"] = streamed_blocks[len(existing_blocks):]
-    if len(streamed_plots) > len(existing_plots):
-        update_payload["generated_plots"] = streamed_plots
+    if cb.iter_streamed_plots:
+        if candidate_plots != existing_plots:
+            update_payload["generated_plots"] = candidate_plots
+    elif len(candidate_plots) > len(existing_plots):
+        update_payload["generated_plots"] = candidate_plots
 
     if update_payload:
         try:
@@ -798,7 +837,7 @@ def _persist_partial_run_artifacts(
             logger.warning("Failed to persist partial run artifacts for %s: %s", run_id, e)
 
     final_blocks = streamed_blocks if len(streamed_blocks) >= len(existing_blocks) else existing_blocks
-    final_plots = streamed_plots if len(streamed_plots) >= len(existing_plots) else existing_plots
+    final_plots = candidate_plots if candidate_plots else existing_plots
     ok_code_count = len([b for b in final_blocks if not b.get("error")])
     return ok_code_count, len(final_plots)
 

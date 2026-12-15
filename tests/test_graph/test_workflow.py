@@ -579,3 +579,32 @@ def test_executor_node_and_extract_tool_trace_read_artifact_images_and_logs(mock
     assert res["executed_code_blocks"][0]["logs"] == "full complete log"
 
 
+@patch("src.graph.workflow.get_executor_agent")
+@patch("src.graph.workflow.get_planner_agent")
+def test_planner_and_executor_truncate_oversized_reference_run(mock_get_planner, mock_get_executor):
+    from langchain_core.messages import AIMessage
+    from src.graph.workflow import planner_node, executor_node
+
+    mock_planner = MagicMock()
+    mock_planner.invoke.return_value = {
+        "messages": [AIMessage(content="### 1. Plan\n" + ("Detailed valid analysis plan step description. " * 3))]
+    }
+    mock_get_planner.return_value = mock_planner
+
+    mock_exec = MagicMock()
+    mock_exec.invoke.return_value = {"messages": []}
+    mock_get_executor.return_value = mock_exec
+
+    huge_ref = {"huge_field": "Z" * 20000}
+    planner_node({"user_directive": "Run", "data_path": "/mnt/data/ds004408", "raw_metadata": "{}", "reference_run": huge_ref})
+    planner_prompt = mock_planner.invoke.call_args.args[0]["messages"][0].content
+    assert "... [truncated]" in planner_prompt
+    assert len(planner_prompt) < 10000
+
+    executor_node({"analysis_plan": "Plan", "reference_run": huge_ref})
+    exec_prompt = mock_exec.invoke.call_args.args[0]["messages"][0].content
+    assert "... [truncated]" in exec_prompt
+    assert len(exec_prompt) < 10000
+
+
+

@@ -108,3 +108,23 @@ def test_read_reference_run_file_blocks_symlink_escape(tmp_path):
             os.unlink(symlink_run_dir)
         if created_output_dir and os.path.isdir(output_dir) and not os.listdir(output_dir):
             os.rmdir(output_dir)
+
+
+@patch("os.path.exists", return_value=True)
+def test_reference_run_reader_truncates_oversized_files(mock_exists):
+    big_report = (
+        "# Final Analysis Report\nPrimary findings here.\n\n"
+        "<!-- AUDIT_APPENDIX_START -->\n## Detailed Audit & Provenance\n"
+        + ("A" * 40000)
+    )
+    with patch("builtins.open", mock_open(read_data=big_report)):
+        res = json.loads(read_reference_run_file.invoke({
+            "filename": "final_report.md",
+            "reference_thread_id": "run_123",
+            "max_chars": 100,
+        }))
+    assert res["truncated"] is True
+    assert res["total_chars"] == len(big_report)
+    assert "Primary findings" in res["content"]
+    assert "Detailed Audit & Provenance" not in res["content"]
+

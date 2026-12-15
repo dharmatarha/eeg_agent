@@ -1568,3 +1568,130 @@ async def test_callback_parses_tool_artifact_and_persists_partial_artifacts_on_f
     assert body["state"]["generated_plots"] == ["art_png_b64"]
 
 
+@pytest.mark.asyncio
+async def test_cancel_active_run_persists_partial_artifacts_summary_and_timestamp(client, output_dir):
+    import uuid
+    from langchain_core.messages import ToolMessage
+    from src.web import server as srv
+    from src.web.db import insert_run, get_run_by_id
+
+    events = []
+
+    async def broadcast(event):
+        events.append(event)
+
+    loop = asyncio.get_running_loop()
+    cb = srv.AgentProgressCallbackHandler("run_cancel_persist", loop, broadcast)
+    tid = uuid.uuid4()
+    cb.on_tool_start({"name": "stateful_jupyter_exec"}, json.dumps({"code_string": "x = 1"}), run_id=tid)
+    cb.on_tool_end(
+        ToolMessage(
+            content=json.dumps({"logs": "ok", "error": False, "image_count": 1}),
+            artifact={"images": ["cancel_png_b64"], "logs": "ok"},
+            tool_call_id="tc_c",
+        ),
+        run_id=tid,
+    )
+    for _ in range(5):
+        await asyncio.sleep(0)
+
+    run_id = "run_20261215_cancel_persist"
+    ts = "2026-12-15T21:00:00"
+    insert_run(srv.DB_PATH, run_id, ts, "Cancel Test", "executing", None, "/mnt/data/ds004408")
+    (output_dir / run_id).mkdir(exist_ok=True)
+
+    stored_values = {"user_directive": "Cancel Test", "data_path": "/mnt/data/ds004408"}
+    mock_graph = MagicMock()
+    mock_graph.get_state.side_effect = lambda _cfg: MagicMock(values=dict(stored_values))
+    mock_graph.update_state.side_effect = lambda _cfg, updates: stored_values.update(
+        {
+            **(
+                {"executed_code_blocks": stored_values.get("executed_code_blocks", []) + updates["executed_code_blocks"]}
+                if "executed_code_blocks" in updates
+                else {}
+            ),
+            **({"generated_plots": updates["generated_plots"]} if "generated_plots" in updates else {}),
+        }
+    )
+
+    class _FakeWs:
+        def __init__(self):
+            self.sent = []
+
+        async def send_json(self, payload):
+            self.sent.append(payload)
+
+        async def close(self, code=1000):
+            return None
+
+    mock_task = MagicMock()
+    ws_mock = _FakeWs()
+    active_obj = {
+        "run_id": run_id,
+        "timestamp": ts,
+        "directive": "Cancel Test",
+        "container_data_path": "/mnt/data/ds004408",
+        "phase": srv.RunPhase.EXECUTING,
+        "graph_app": mock_graph,
+        "graph_config": {"configurable": {"thread_id": run_id}},
+        "callback_handler": cb,
+        "task": mock_task,
+        "event_log": [],
+        "event_lock": asyncio.Lock(),
+        "event_seq": 0,
+        "websockets": {ws_mock},
+        "cancel_event": __import__("threading").Event(),
+        "cancelled": False,
+    }
+    with patch.object(srv, "active_run", active_obj), patch("src.web.server._cleanup_sandbox_kernel"):
+        cancelled = await srv._cancel_active_run(run_id)
+        await asyncio.sleep(0)
+    assert cancelled == run_id
+    assert len(ws_mock.sent) == 1
+    sent_payload = ws_mock.sent[0]
+    assert sent_payload["type"] == "cancelled"
+    assert sent_payload["timestamp"] == ts
+    assert "Executed 1 successful code block(s)" in sent_payload["summary"]
+    db_row = get_run_by_id(srv.DB_PATH, run_id)
+    assert db_row["status"] == "failed"
+    assert db_row["summary"] == sent_payload["summary"]
+    assert len(stored_values["executed_code_blocks"]) == 1
+    assert stored_values["generated_plots"] == ["cancel_png_b64"]
+
+
+def test_critic_retry_resets_per_iteration_stream_counters():
+    import uuid
+    from langchain_core.messages import ToolMessage
+    from src.web import server as srv
+
+    events = []
+
+    async def broadcast(event):
+        events.append(event)
+
+    loop = asyncio.new_event_loop()
+    try:
+        cb = srv.AgentProgressCallbackHandler("run_retry_iter", loop, broadcast)
+        active_obj = {"run_id": "run_retry_iter", "phase": srv.RunPhase.EXECUTING}
+        with patch.object(srv, "active_run", active_obj):
+            cb.on_chain_start({"name": "executor"}, {}, run_id=uuid.uuid4(), metadata={"langgraph_node": "executor"})
+            t1 = uuid.uuid4()
+            cb.on_tool_start({"name": "stateful_jupyter_exec"}, json.dumps({"code_string": "a=1"}), run_id=t1)
+            cb.on_tool_end(
+                ToolMessage(content=json.dumps({"logs": "ok", "error": False}), artifact={"images": ["iter1_img"]}, tool_call_id="t1"),
+                run_id=t1,
+            )
+            assert cb.iter_blocks_streamed == 1
+            assert cb.iter_plots_streamed == 1
+            assert cb.iter_streamed_plots == ["iter1_img"]
+
+            # Second executor iteration resets per-iteration counters & plots cleanly
+            cb.on_chain_start({"name": "executor"}, {}, run_id=uuid.uuid4(), metadata={"langgraph_node": "executor"})
+            assert cb.iter_blocks_streamed == 0
+            assert cb.iter_plots_streamed == 0
+            assert cb.iter_streamed_plots == []
+    finally:
+        loop.close()
+
+
+

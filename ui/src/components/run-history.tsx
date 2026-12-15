@@ -114,6 +114,22 @@ export function RunHistory({ refreshKey = 0 }: RunHistoryProps) {
       run.status === "failed"
   );
 
+  const currentRunSlug = (() => {
+    if (!pathname?.startsWith("/run/")) return null;
+    const rawSlug = pathname.slice("/run/".length).split("/")[0];
+    try {
+      return decodeURIComponent(rawSlug);
+    } catch {
+      return rawSlug;
+    }
+  })();
+
+  const isSelectedRun = (run: RunSummary): boolean => {
+    if (!currentRunSlug) return false;
+    if (currentRunSlug === run.run_id) return true;
+    return Boolean(run.name) && currentRunSlug.toLowerCase() === run.name!.toLowerCase();
+  };
+
   return (
     <div className="space-y-3 p-2">
       {/* Search bar */}
@@ -203,11 +219,18 @@ export function RunHistory({ refreshKey = 0 }: RunHistoryProps) {
                 </span>
                 Active Runs
               </p>
-              {activeRuns.map((run) => (
+              {activeRuns.map((run) => {
+                const selected = isSelectedRun(run);
+                return (
                 <Link
                   key={run.run_id}
                   href={`/run/${run.run_id}`}
-                  className="block px-3 py-2 rounded-lg text-sm hover:bg-white/5 transition-colors group bg-emerald-500/5 border border-emerald-500/10"
+                  aria-current={selected ? "page" : undefined}
+                  className={`block px-3 py-2 rounded-lg text-sm transition-colors group border ${
+                    selected
+                      ? "bg-emerald-500/15 border-emerald-500/35 ring-1 ring-emerald-500/20"
+                      : "hover:bg-white/5 bg-emerald-500/5 border-emerald-500/10"
+                  }`}
                 >
                   <div className="flex items-center justify-between gap-2">
                     <span className="text-slate-200 font-medium text-xs truncate group-hover:text-indigo-300 transition-colors">
@@ -226,7 +249,8 @@ export function RunHistory({ refreshKey = 0 }: RunHistoryProps) {
                     {run.directive?.slice(0, 50)}
                   </p>
                 </Link>
-              ))}
+                );
+              })}
             </div>
           )}
 
@@ -239,13 +263,20 @@ export function RunHistory({ refreshKey = 0 }: RunHistoryProps) {
                 No past runs yet.
               </div>
             ) : (
-              pastRuns.map((run) => (
+              pastRuns.map((run) => {
+                const selected = isSelectedRun(run);
+                return (
                 <div
                   key={run.run_id}
-                  className="group relative flex items-start rounded-lg hover:bg-white/5 transition-colors"
+                  className={`group relative flex items-start rounded-lg transition-colors border ${
+                    selected
+                      ? "bg-indigo-500/15 border-indigo-500/30"
+                      : "border-transparent hover:bg-white/5"
+                  }`}
                 >
                   <Link
                     href={`/run/${run.run_id}`}
+                    aria-current={selected ? "page" : undefined}
                     className="flex-1 min-w-0 px-3 py-2 text-sm"
                   >
                     <div className="flex items-center gap-2 pr-5">
@@ -297,7 +328,8 @@ export function RunHistory({ refreshKey = 0 }: RunHistoryProps) {
                     <Trash2 className="w-3.5 h-3.5" />
                   </button>
                 </div>
-              ))
+                );
+              })
             )}
           </div>
         </div>

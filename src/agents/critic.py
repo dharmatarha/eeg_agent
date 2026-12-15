@@ -13,6 +13,24 @@ from src.utils.sandbox_env import get_allowed_library_summary, get_sandbox_limit
 
 logger = logging.getLogger("eeg_agent.critic")
 
+MAX_CRITIC_PLAN_CHARS = 16000
+MAX_CRITIC_CODE_CHARS = 30000
+MAX_CRITIC_LOGS_CHARS = 24000
+
+
+def _truncate_head_tail(text: str, max_chars: int, label: str) -> str:
+    """Bound oversized Critic prompt fields while keeping opening context and trailing results/errors."""
+    if not text or len(text) <= max_chars:
+        return text
+    head_chars = max_chars // 2
+    tail_chars = max(0, max_chars - head_chars)
+    omitted = len(text) - head_chars - tail_chars
+    return (
+        f"{text[:head_chars]}\n"
+        f"... [truncated {omitted} chars of {label}] ...\n"
+        f"{text[-tail_chars:]}"
+    )
+
 
 def _prepare_critic_image(
     img_b64: str,
@@ -129,12 +147,13 @@ VERDICT RULES:
                     )
             code_str = "\n\n".join(code_blocks_formatted)
 
-        # Build a richer context string
+        # Build a richer context string (bounded to prevent VLM context overflow)
         context_parts = []
         if user_directive:
             context_parts.append(f"User Goal / Directive:\n{user_directive}")
         if analysis_plan:
-            context_parts.append(f"Analysis Plan:\n{analysis_plan}")
+            bounded_plan = _truncate_head_tail(analysis_plan, MAX_CRITIC_PLAN_CHARS, "analysis plan")
+            context_parts.append(f"Analysis Plan:\n{bounded_plan}")
         if reference_run:
             try:
                 ref_str = json.dumps(reference_run, indent=2)
@@ -144,8 +163,10 @@ VERDICT RULES:
                 ref_str = ref_str[:6000] + "\n... [truncated]"
             context_parts.append(f"Reference Run Memory:\n{ref_str}")
         if code_str:
-            context_parts.append(f"Executed Code:\n{code_str}")
-        context_parts.append(f"Execution Logs:\n{logs_str}")
+            bounded_code = _truncate_head_tail(code_str, MAX_CRITIC_CODE_CHARS, "executed code")
+            context_parts.append(f"Executed Code:\n{bounded_code}")
+        bounded_logs = _truncate_head_tail(logs_str, MAX_CRITIC_LOGS_CHARS, "execution logs")
+        context_parts.append(f"Execution Logs:\n{bounded_logs}")
 
         prompt_content = "\n\n".join(context_parts)
         prompt_content += "\n\nPlease review the above context alongside the attached plots and provide your assessment."

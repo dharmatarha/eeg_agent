@@ -746,6 +746,13 @@ export function EegRuntimeProvider({ children }: { children: ReactNode }) {
       setPlanRejected(false);
       setIsConnected(false);
       setRunId(newRunId);
+      setRunName(null);
+      setRunSummary(null);
+      setRunDataPath(null);
+      setRunApproved(null);
+      setRunTimestamp(null);
+      setPhase(null);
+      setMessages([]);
 
       try {
         const runState = await getRunState(newRunId);
@@ -792,7 +799,7 @@ export function EegRuntimeProvider({ children }: { children: ReactNode }) {
             id: `msg-err-${Date.now()}`,
             role: "assistant",
             type: "error",
-            content: `❌ Could not load run state: ${err instanceof Error ? err.message : "Unknown error"}`,
+            content: `Could not load run state: ${err instanceof Error ? err.message : "Unknown error"}`,
             timestamp: new Date(),
           },
         ]);
@@ -853,7 +860,7 @@ export function EegRuntimeProvider({ children }: { children: ReactNode }) {
             id: nextId(),
             role: "assistant",
             type: "error",
-            content: `❌ Failed to submit plan decision: ${err instanceof Error ? err.message : "Connection unavailable"}`,
+            content: `Failed to submit plan decision: ${err instanceof Error ? err.message : "Connection unavailable"}`,
             timestamp: new Date(),
           });
         });
@@ -896,20 +903,31 @@ export function EegRuntimeProvider({ children }: { children: ReactNode }) {
           id: nextId(),
           role: "assistant",
           type: "error",
-          content: `❌ Failed to reject plan: ${err instanceof Error ? err.message : "Connection unavailable"}`,
+          content: `Failed to reject plan: ${err instanceof Error ? err.message : "Connection unavailable"}`,
           timestamp: new Date(),
         });
       });
   }, [addOrUpdateMessage, clearReconnectTimer]);
 
   const cancel = useCallback(() => {
-    terminalPhaseRef.current = true;
     clearReconnectTimer();
+    const targetRunId = activeRunIdRef.current;
     if (wsRef.current?.isConnected()) {
       wsRef.current.send({ type: "cancel" });
-      wsRef.current.close();
-    } else if (activeRunIdRef.current) {
-      void cancelRun(activeRunIdRef.current).catch(() => {});
+      setTimeout(() => {
+        if (!terminalPhaseRef.current && activeRunIdRef.current === targetRunId) {
+          terminalPhaseRef.current = true;
+          wsRef.current?.close();
+          setIsConnected(false);
+          setIsRunning(false);
+          setPhase("failed");
+        }
+      }, 2000);
+      return;
+    }
+    terminalPhaseRef.current = true;
+    if (targetRunId) {
+      void cancelRun(targetRunId).catch(() => {});
     }
     setIsConnected(false);
     setIsRunning(false);

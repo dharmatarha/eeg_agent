@@ -71,3 +71,26 @@ def test_scientific_rag_honors_chroma_data_dir_env(tmp_path, monkeypatch):
         mock_get_res.assert_called_once_with(str(custom_chroma))
     finally:
         clear_rag_cache()
+
+
+def test_scientific_rag_caps_oversized_parent_docs(monkeypatch):
+    from types import SimpleNamespace
+    clear_rag_cache()
+    try:
+        with patch("src.tools.rag_search._get_rag_resources") as mock_get_res:
+            mock_store = MagicMock()
+            mock_store.similarity_search.return_value = []
+            mock_retriever = MagicMock()
+            mock_retriever.invoke.return_value = [
+                SimpleNamespace(page_content="DOC_" + ("B" * 12000)),
+                SimpleNamespace(page_content="DOC2_" + ("C" * 12000)),
+                SimpleNamespace(page_content="DOC3_" + ("D" * 12000)),
+                SimpleNamespace(page_content="DOC4_" + ("E" * 12000)),
+            ]
+            mock_get_res.return_value = {"methods_store": mock_store, "api_retriever": mock_retriever}
+            res = scientific_rag.invoke({"query": "mne.Epochs", "target": "api"})
+        assert "truncated" in res
+        assert len(res) <= 20200
+    finally:
+        clear_rag_cache()
+

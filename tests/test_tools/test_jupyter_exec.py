@@ -522,4 +522,16 @@ def test_stateful_jupyter_exec_strips_ansi_truncates_llm_logs_and_drops_error_pl
         assert len(tool_msg.artifact["logs"]) > 20000
 
 
+def test_should_bypass_proxy_for_local_gateway_when_proxy_env_set(monkeypatch):
+    from src import config as app_config
+
+    monkeypatch.setattr(app_config, "is_testing", False)
+    monkeypatch.setenv("HTTP_PROXY", "http://127.0.0.1:41785")
+    assert jupyter_exec_mod._should_bypass_proxy("http://127.0.0.1:8888/api/kernels") is True
+    assert jupyter_exec_mod._should_bypass_proxy("ws://localhost:8888/api/kernels/1/channels") is True
+    assert jupyter_exec_mod._should_bypass_proxy("http://sandbox:8888/api/kernels") is True
+    assert jupyter_exec_mod._should_bypass_proxy("https://api.example.com/v1") is False
+
+
+
 

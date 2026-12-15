@@ -175,6 +175,17 @@ def _get_sandbox_runtime_info(cache_only: bool = False) -> dict | None:
     return None
 
 
+def _format_reference_run_for_prompt(ref_run, max_chars: int = 8000) -> str:
+    """Serialize `reference_run` cleanly while bounding prompt token growth."""
+    try:
+        ref_str = json.dumps(ref_run, indent=2)
+    except TypeError:
+        ref_str = str(ref_run)
+    if len(ref_str) > max_chars:
+        return ref_str[:max_chars] + "\n... [truncated]"
+    return ref_str
+
+
 def planner_node(state: AgentState, config=None):
     logger.info("Planner Node: Starting plan generation...")
     thread_id = config["configurable"].get("thread_id") if config else None
@@ -188,7 +199,7 @@ def planner_node(state: AgentState, config=None):
     prompt = ""
     ref_run = state.get("reference_run")
     if ref_run:
-        prompt += f"REFERENCE RUN MEMORY (use for consistency/parameters if compatible):\n{json.dumps(ref_run, indent=2)}\n\n"
+        prompt += f"REFERENCE RUN MEMORY (use for consistency/parameters if compatible):\n{_format_reference_run_for_prompt(ref_run)}\n\n"
 
     raw_meta = (state.get("raw_metadata") or "").strip()
     if raw_meta and raw_meta != "{}":
@@ -333,7 +344,7 @@ def executor_node(state: AgentState, config=None):
     prompt = ""
     ref_run = state.get("reference_run")
     if ref_run:
-        prompt += f"REFERENCE RUN MEMORY:\n{json.dumps(ref_run, indent=2)}\n\n"
+        prompt += f"REFERENCE RUN MEMORY:\n{_format_reference_run_for_prompt(ref_run)}\n\n"
         
     prompt += f"Here is the Analysis Plan to execute:\n{state['analysis_plan']}\n\n"
     if state.get("critic_feedback"):

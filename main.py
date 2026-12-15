@@ -188,6 +188,8 @@ def main():
     logger.info("Building Orchestration Graph...")
     app = build_workflow()
     entered_phase_3 = False
+    thread_id = None
+    final_recorded = False
     try:
         run_timestamp = datetime.now().strftime("%Y%m%d_%H%M%S")
         run_uuid = str(uuid.uuid4())[:8]
@@ -211,6 +213,7 @@ def main():
                 name=run_name,
                 failure_reason="plan_rejected",
             )
+            final_recorded = True
             return
 
         os.makedirs(os.path.abspath(os.path.join(os.path.dirname(__file__), "output", thread_id)), exist_ok=True)
@@ -274,6 +277,7 @@ def main():
             name=run_name,
             summary=result.get("summary"),
         )
+        final_recorded = True
         prune_intermediate_checkpoints(db_path, thread_id)
 
         logger.info("All output artifacts saved to %s", result["output_dir"])
@@ -283,6 +287,23 @@ def main():
         print(f"  Report: {result['report_path']}")
         print(f"  Plots: {len(result['plot_files'])} saved")
         print(f"  Run memory: {result['memory_path']}")
+    except Exception as e:
+        if thread_id and not final_recorded:
+            try:
+                insert_run(
+                    db_path=db_path,
+                    run_id=thread_id,
+                    timestamp=datetime.now().isoformat(),
+                    directive=directive,
+                    status="failed",
+                    is_approved=None,
+                    data_path=container_data_path,
+                    name=run_name,
+                    failure_reason=f"error: {e}",
+                )
+            except Exception:
+                pass
+        raise
     finally:
         if entered_phase_3:
             from src import config as app_config
