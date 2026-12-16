@@ -51,5 +51,18 @@
     "max_image_bytes": 1500000,
     "max_image_dim": 1600
   },
-  "agents": {}
+  "agents": {
+    "planner": {
+      "provider": "gemini",
+      "model": "gemini-4-neon"
+    },
+    "executor": {
+      "provider": "gemini",
+      "model": "gemini-4-hydrogen"
+    },
+    "critic": {
+      "provider": "gemini",
+      "model": "gemini-4-neon"
+    }
+  }
 }
