@@ -1373,21 +1373,25 @@ async def create_run(req: CreateRunRequest):
             "error": None,
         }
 
-        # Insert into SQLite database index
-        insert_run(
-            db_path=DB_PATH,
-            run_id=thread_id,
-            timestamp=run_iso_timestamp,
-            directive=req.directive,
-            status=RunPhase.INGEST.value,
-            is_approved=None,
-            data_path=container_data_path,
-            name=clean_name,
-        )
+        # Insert into SQLite database index and launch background task atomically
+        try:
+            insert_run(
+                db_path=DB_PATH,
+                run_id=thread_id,
+                timestamp=run_iso_timestamp,
+                directive=req.directive,
+                status=RunPhase.INGEST.value,
+                is_approved=None,
+                data_path=container_data_path,
+                name=clean_name,
+            )
 
-        # Spawn background task
-        task = asyncio.create_task(run_execution_loop(thread_id))
-        active_run["task"] = task
+            # Spawn background task
+            task = asyncio.create_task(run_execution_loop(thread_id))
+            active_run["task"] = task
+        except Exception:
+            active_run = None
+            raise
 
         logger.info("Created and started run %s in ingest phase for data path: %s", thread_id, req.data_path)
 
@@ -1645,8 +1649,11 @@ async def get_run_state(run_id: str):
         if cb is not None:
             if len(cb.streamed_code_blocks) > len(result["state"].get("executed_code_blocks") or []):
                 result["state"]["executed_code_blocks"] = list(cb.streamed_code_blocks)
-            if len(cb.streamed_plots) > len(result["state"].get("generated_plots") or []):
-                result["state"]["generated_plots"] = list(cb.streamed_plots)
+            active_plots = list(cb.iter_streamed_plots) if cb.iter_streamed_plots else list(cb.streamed_plots)
+            if cb.iter_streamed_plots:
+                result["state"]["generated_plots"] = active_plots
+            elif len(active_plots) > len(result["state"].get("generated_plots") or []):
+                result["state"]["generated_plots"] = active_plots
         return JSONResponse(content=result)
 
     run_dir = _resolve_safe_run_dir(resolved_id)
@@ -1841,9 +1848,9 @@ async def delete_run(
     if not run_record and not dir_exists:
         raise HTTPException(status_code=404, detail=f"Run '{run_id}' not found.")
 
-    await asyncio.to_thread(delete_run_db, DB_PATH, resolved_id)
     if dir_exists:
         await asyncio.to_thread(shutil.rmtree, target_dir)
+    await asyncio.to_thread(delete_run_db, DB_PATH, resolved_id)
 
     return JSONResponse(content={"status": "deleted", "run_id": resolved_id})
 

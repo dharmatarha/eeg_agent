@@ -314,13 +314,13 @@ function SessionContent() {
         )}
 
         {/* Tab Navigation */}
-        <div className="border-b border-white/5 bg-slate-900/10 px-6 py-2 flex items-center gap-2 shrink-0">
+        <div className="border-b border-white/5 bg-slate-900/10 px-4 lg:px-6 py-2 flex items-center gap-2 shrink-0">
           <nav className="flex space-x-1 overflow-x-auto" aria-label="Tabs">
             {/* Summary Tab (shown for finished past runs) */}
             {isFinished && (
               <button
                 onClick={() => setActiveTab("summary")}
-                className={`flex items-center gap-2 px-4 py-2 rounded-lg text-xs font-semibold uppercase tracking-wider transition-all duration-200 border whitespace-nowrap focus:outline-none focus-visible:ring-1 focus-visible:ring-indigo-400/50 cursor-pointer ${
+                className={`flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-semibold uppercase tracking-wider transition-all duration-200 border whitespace-nowrap focus:outline-none focus-visible:ring-1 focus-visible:ring-indigo-400/50 cursor-pointer ${
                   activeTab === "summary"
                     ? "bg-indigo-500/15 text-indigo-300 border-indigo-500/30 shadow-[0_0_12px_rgba(99,102,241,0.15)]"
                     : "text-slate-400 hover:text-slate-200 hover:bg-slate-800/40 border-transparent"
@@ -334,7 +334,7 @@ function SessionContent() {
             {/* Chat Tab */}
             <button
               onClick={() => setActiveTab("chat")}
-              className={`flex items-center gap-2 px-4 py-2 rounded-lg text-xs font-semibold uppercase tracking-wider transition-all duration-200 border whitespace-nowrap focus:outline-none focus-visible:ring-1 focus-visible:ring-indigo-400/50 cursor-pointer ${
+              className={`flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-semibold uppercase tracking-wider transition-all duration-200 border whitespace-nowrap focus:outline-none focus-visible:ring-1 focus-visible:ring-indigo-400/50 cursor-pointer ${
                 activeTab === "chat"
                   ? "bg-indigo-500/10 text-indigo-400 border-indigo-500/20 shadow-[0_0_12px_rgba(99,102,241,0.15)]"
                   : "text-slate-400 hover:text-slate-200 hover:bg-slate-800/40 border-transparent"
@@ -350,7 +350,7 @@ function SessionContent() {
             {/* Code Execution Tab */}
             <button
               onClick={() => setActiveTab("code")}
-              className={`flex items-center gap-2 px-4 py-2 rounded-lg text-xs font-semibold uppercase tracking-wider transition-all duration-200 border whitespace-nowrap focus:outline-none focus-visible:ring-1 focus-visible:ring-indigo-400/50 cursor-pointer ${
+              className={`flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-semibold uppercase tracking-wider transition-all duration-200 border whitespace-nowrap focus:outline-none focus-visible:ring-1 focus-visible:ring-indigo-400/50 cursor-pointer ${
                 activeTab === "code"
                   ? "bg-purple-500/10 text-purple-400 border-purple-500/20 shadow-[0_0_12px_rgba(168,85,247,0.15)]"
                   : "text-slate-400 hover:text-slate-200 hover:bg-slate-800/40 border-transparent"
@@ -361,7 +361,11 @@ function SessionContent() {
               {codeBlocks.length > 0 && (
                 <span className={`text-[10px] px-1.5 py-0.5 rounded font-mono font-bold leading-none ${
                   codeBlocks.some(b => b.metadata?.error)
-                    ? "bg-red-500/20 text-red-400 border border-red-500/30 animate-pulse"
+                    ? !isFinished
+                      ? "bg-red-500/20 text-red-400 border border-red-500/30 animate-pulse"
+                      : phase === "completed"
+                        ? "bg-amber-500/20 text-amber-300 border border-amber-500/30"
+                        : "bg-red-500/20 text-red-400 border border-red-500/30"
                     : "bg-purple-500/20 text-purple-400 border border-purple-500/10"
                 }`}>
                   {codeBlocks.length}
@@ -372,7 +376,7 @@ function SessionContent() {
             {/* Generated Plots Tab */}
             <button
               onClick={() => setActiveTab("plots")}
-              className={`flex items-center gap-2 px-4 py-2 rounded-lg text-xs font-semibold uppercase tracking-wider transition-all duration-200 border whitespace-nowrap focus:outline-none focus-visible:ring-1 focus-visible:ring-indigo-400/50 cursor-pointer ${
+              className={`flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-semibold uppercase tracking-wider transition-all duration-200 border whitespace-nowrap focus:outline-none focus-visible:ring-1 focus-visible:ring-indigo-400/50 cursor-pointer ${
                 activeTab === "plots"
                   ? "bg-emerald-500/10 text-emerald-400 border-emerald-500/20 shadow-[0_0_12px_rgba(16,185,129,0.15)]"
                   : "text-slate-400 hover:text-slate-200 hover:bg-slate-800/40 border-transparent"
@@ -395,7 +399,7 @@ function SessionContent() {
                 }
               }}
               disabled={phase !== "completed"}
-              className={`flex items-center gap-2 px-4 py-2 rounded-lg text-xs font-semibold uppercase tracking-wider transition-all duration-200 border whitespace-nowrap focus:outline-none focus-visible:ring-1 focus-visible:ring-indigo-400/50 ${
+              className={`flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-semibold uppercase tracking-wider transition-all duration-200 border whitespace-nowrap focus:outline-none focus-visible:ring-1 focus-visible:ring-indigo-400/50 ${
                 phase !== "completed"
                   ? "text-slate-600 cursor-not-allowed border-transparent opacity-50"
                   : activeTab === "report"
@@ -486,7 +490,11 @@ function SessionContent() {
               {plots.length === 0 ? (
                 <div className="flex flex-col items-center justify-center h-64 text-slate-500 text-sm space-y-3">
                   <span className="text-3xl">📊</span>
-                  <p>No plots generated yet...</p>
+                  <p>
+                    {isFinished
+                      ? "No plots were generated for this run."
+                      : "No plots generated yet..."}
+                  </p>
                 </div>
               ) : (
                 <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-6">

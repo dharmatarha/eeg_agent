@@ -131,3 +131,11 @@ Kernel Lifecycle, Streaming, SQLite & UI Resilience
 - [x] (3) Prevent double `data:image/...` prefixing and add `Escape` lightbox dismissal in `ui/src/components/plot-gallery.tsx`.
 - [x] (4) Strip `<think>`/`<reasoning>` in `generate_summary()`, support case-insensitive sorted `.pdf` matching, and prune stale chunks before `--force` re-ingestion in `scripts/ingest_rag_data.py`.
 - [x] (5) Case-insensitive file/drop checks + stale-search guard in `ui/src/components/data-intake-form.tsx`, and offload blocking disk/SQLite reads in `rename_run`, `get_run_state`, and `get_run_report` to `asyncio.to_thread()` in `src/web/server.py`.
+
+---
+
+# Functional Testing & Fourth-Pass Review Fixes (2026-12-16)
+- [x] (1) Bound Critic prompt fields (`MAX_CRITIC_PLAN_CHARS`, `MAX_CRITIC_CODE_CHARS`, `MAX_CRITIC_LOGS_CHARS`), `read_reference_run_file` content, `reference_run` prompt serialization, `dataset_explorer` `MAX_READ_BYTES`, `scientific_rag` output size, and `metadata_extractor` channel/annotation/trigger lists.
+- [x] (2) Move `stateful_jupyter_exec` Base64 PNGs to `content_and_artifact`, strip ANSI sequences, discard failed-cell partial plots, bypass host HTTP(S)_PROXY env vars for local/internal gateways, and suppress parent LangChain callbacks during `probe_sandbox_environment()`.
+- [x] (3) Persist partial artifacts + deterministic fallback summaries on run cancellation/failure (and CLI Phase 1/3 errors in `main.py`), isolate Critic-retry per-iteration UI/active-state plots (`iter_streamed_plots`), roll back `active_run` if `create_run` DB insert fails, and delete run directories before `delete_run_db`.
+- [x] (4) Sanitize docstrings & dynamic Markdown code fences in `src/web/finalize.py`, add `sandbox.http_timeout` default & `SANDBOX_HTTP_TIMEOUT` Compose forwarding, configure per-role Gemini 4 defaults (`gemini-4-neon` / `gemini-4-hydrogen`), fix run tab bar clipping & finished-run empty/error badge states in `ui/src/app/run/[runId]/page.tsx`, and align `README.md`, `AGENTS.md`, `docs/configuration.md`, and `docs/Blueprint_Actionable_EEG_Agent_System.md`.

@@ -505,7 +505,7 @@ def probe_sandbox_environment(force: bool = False) -> dict:
     )
 
     try:
-        raw = stateful_jupyter_exec.invoke(probe_code)
+        raw = stateful_jupyter_exec.invoke(probe_code, config={"callbacks": []})
         res = json.loads(raw)
         if res.get("error"):
             return {"error": res.get("logs", "Probe execution failed")}

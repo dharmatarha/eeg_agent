@@ -56,7 +56,7 @@ services:
       - ../rag_docs:/workspace/rag_docs:ro
       - ../config.json:/workspace/config.json:ro
     environment:
-      - GOOGLE_API_KEY=${GOOGLE_API_KEY}
+      - GOOGLE_API_KEY=${GOOGLE_API_KEY:-}
       - LLM_PROVIDER=${LLM_PROVIDER:-}
       - GEMINI_MODEL=${GEMINI_MODEL:-}
       - EMBEDDING_PROVIDER=${EMBEDDING_PROVIDER:-}
@@ -100,6 +100,7 @@ services:
       - SANDBOX_PROBE_ON_PLAN=${SANDBOX_PROBE_ON_PLAN:-true}
       - SANDBOX_MEMORY_LIMIT=${SANDBOX_MEMORY_LIMIT:-24g}
       - SANDBOX_TIMEOUT=${SANDBOX_TIMEOUT:-300}
+      - SANDBOX_HTTP_TIMEOUT=${SANDBOX_HTTP_TIMEOUT:-}
       - BACKEND_MEMORY_LIMIT=${BACKEND_MEMORY_LIMIT:-8g}
     deploy:
       resources:

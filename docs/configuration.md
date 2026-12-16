@@ -7,7 +7,7 @@ The EEG-ADK Multi-Agent System loads settings from `config.json` at the root of 
 | Key | Type | Default | Description |
 | :--- | :--- | :--- | :--- |
 | `llm_provider` | `string` | `"vllm"` *(root `config.json`: `"gemini"`)* | Choices: `"gemini"`, `"openrouter"`, `"dashscope"` (`"qwen"`), `"minimax"`, `"openai_compatible"`, or `"vllm"`. Sets the default backend for planning, coding, and review agents. |
-| `gemini_model` | `string` | `"gemini-1.5-pro"` *(root `config.json`: `"gemini-3.5-flash"`)* | The Gemini model name to use when the provider is `"gemini"`. |
+| `gemini_model` | `string` | `"gemini-1.5-pro"` *(root `config.json`: `"gemini-3.5-flash"`)* | Default fallback Gemini model (used by `summarizer` and any role not overridden under `agents`). |
 | `openrouter_api_base` | `string` | `"https://openrouter.ai/api/v1"` | API base URL for OpenRouter. |
 | `openrouter_model` | `string` | `"qwen/qwen4-max"` | Default OpenRouter model (e.g. `"qwen/qwen4-max"` or `"minimax/minimax-m4"`). |
 | `dashscope_api_base` | `string` | `"https://dashscope-intl.aliyuncs.com/compatible-mode/v1"` | API base URL for Alibaba Cloud DashScope compatible-mode endpoint. |
@@ -85,6 +85,7 @@ Controls the chunking parameters for populating the ChromaDB vector collections 
   * `max_image_dim` (default: `1600`): Maximum width/height in pixels when downscaling oversized Critic plots.
 * **`agents`** (Per-Role Provider & Model Overrides)
   * Supports optional `planner`, `executor`, `critic`, and `summarizer` sub-objects with `provider`, `model`, `temperature`, `omit_temperature`, `extra_body`, `api_base`, and `api_key_env`.
+  * Active root `config.json` defaults: `planner` → `gemini` / `gemini-4-neon`, `executor` → `gemini` / `gemini-4-hydrogen`, `critic` → `gemini` / `gemini-4-neon` (while `summarizer` inherits top-level `gemini_model`: `gemini-3.5-flash`).
 
 ### Example Provider Presets (`config.json`)
 

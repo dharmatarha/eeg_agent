@@ -1694,4 +1694,62 @@ def test_critic_retry_resets_per_iteration_stream_counters():
         loop.close()
 
 
+def test_create_run_rolls_back_active_run_on_db_error(client):
+    import src.web.server as srv
+
+    with patch("src.web.server.insert_run", side_effect=RuntimeError("disk full")):
+        with TestClient(srv.app, raise_server_exceptions=False) as err_client:
+            resp = err_client.post(
+                "/api/runs",
+                json={"data_path": "sample.fif", "directive": "PSD test"},
+            )
+    assert resp.status_code == 500
+    assert srv.active_run is None
+
+
+def test_delete_run_preserves_db_record_when_artifact_delete_fails(client, output_dir):
+    import src.web.server as srv
+    from src.web.db import get_run_by_id, insert_run
+
+    run_id = "run_delete_rollback_1"
+    insert_run(srv.DB_PATH, run_id, "2026-12-16T00:00:00", "Delete Test", "completed", True, "/mnt/data/sample.fif")
+    (output_dir / run_id).mkdir(exist_ok=True)
+    (output_dir / run_id / "run_memory.json").write_text("{}")
+
+    with patch("src.web.server.shutil.rmtree", side_effect=OSError("permission denied")):
+        with TestClient(srv.app, raise_server_exceptions=False) as err_client:
+            resp = err_client.delete(f"/api/runs/{run_id}")
+
+    assert resp.status_code == 500
+    assert get_run_by_id(srv.DB_PATH, run_id) is not None
+
+
+def test_get_run_state_active_prefers_iter_streamed_plots(client):
+    import src.web.server as srv
+
+    cb = srv.AgentProgressCallbackHandler("run_active_iter", asyncio.new_event_loop(), lambda _e: None)
+    cb.streamed_code_blocks = [{"code": "plot1()", "logs": "", "error": False}]
+    cb.streamed_plots = ["iter1_plot_old", "iter2_plot_new"]
+    cb.iter_streamed_plots = ["iter2_plot_new"]
+
+    try:
+        active_obj = {
+            "run_id": "run_active_iter",
+            "timestamp": "2026-12-16T00:00:00",
+            "directive": "PSD",
+            "container_data_path": "/mnt/data/sample.fif",
+            "phase": srv.RunPhase.EXECUTING,
+            "graph_app": None,
+            "graph_config": None,
+            "callback_handler": cb,
+        }
+        with patch.object(srv, "active_run", active_obj):
+            resp = client.get("/api/runs/run_active_iter/state")
+        assert resp.status_code == 200
+        state_payload = resp.json()["state"]
+        assert state_payload["generated_plots"] == ["iter2_plot_new"]
+        assert len(state_payload["executed_code_blocks"]) == 1
+    finally:
+        cb.loop.close()
+
 

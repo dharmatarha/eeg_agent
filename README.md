@@ -12,11 +12,11 @@ The system consists of three agents cooperating via a shared, persistent state a
 
 ### 1. Agents
 * **Planner:** Parses user directives and Phase 0 pre-extracted `raw_metadata` to generate an MNE-Python processing plan. It utilizes the **Dataset Explorer**, **Metadata Extractor**, or **BIDS Inspector** (all strictly confined within `DATA_DIR`) to extract dataset info, channels, and triggers, and references the **Scientific RAG** tool to look up processing parameters from neuroimaging papers and textbooks.
-* **Executor:** Generates and executes Python code matching the approved plan. It runs code inside the **Sandbox** container (via Jupyter Kernel Gateway with persistent kernel reuse, synchronized on both `execute_reply` and `iopub` `idle`). It uses memory-safe options (`preload=False`, `gc.collect()`, `plt.close('all')`) to manage memory and recovers from runtime errors or Critic rejections up to `executor.max_retries` (default `5`) using tracebacks, RAG, and Web Search (`ddgs`).
-* **Critic:** A Vision-Language Model (VLM) that audits code correctness, memory constraints, and output plots (checking for artifacts and signal quality). It approves the output or rejects it back to the Executor with feedback.
+* **Executor:** Generates and executes Python code matching the approved plan. It runs code inside the **Sandbox** container (via Jupyter Kernel Gateway with persistent kernel reuse, synchronized on both `execute_reply` and `iopub` `idle`, with `content_and_artifact` separation keeping Base64 PNGs out of LLM token context and bypassing local proxy env vars for internal gateway calls). It uses memory-safe options (`preload=False`, `gc.collect()`, `plt.close('all')`) to manage memory and recovers from runtime errors or Critic rejections up to `executor.max_retries` (default `5`) using tracebacks, RAG, and Web Search (`ddgs`).
+* **Critic:** A Vision-Language Model (VLM) that audits bounded code/log/plan slices alongside output plots (capped and downscaled via `critic.max_images`, `critic.max_image_bytes`, and `critic.max_image_dim` for artifact and signal-quality inspection). It approves the output or rejects it back to the Executor with feedback.
 
 ### 2. Interfaces
-* **FastAPI Backend Server (`src/web/server.py`):** Serves REST endpoints for file browsing, run creation, run naming/renaming (`PATCH /api/runs/{run_id}`), run search (`GET /api/runs?q=...`), on-demand summary regeneration (`POST /api/runs/{run_id}/summary`), active-run cancellation (`POST /api/runs/{run_id}/cancel`), and permanent deletion (`DELETE /api/runs/{run_id}`, optionally gated by `ADMIN_API_KEY`). It streams logs and plots via WebSockets, maintains `logs/checkpoints.sqlite` (`runs_index` + LangGraph checkpoints), and reconciles interrupted runs on startup.
+* **FastAPI Backend Server (`src/web/server.py`):** Serves REST endpoints for file browsing, run creation, run naming/renaming (`PATCH /api/runs/{run_id}`), run search (`GET /api/runs?q=...`), reliable HITL plan submission (`POST /api/runs/{run_id}/hitl`), on-demand summary regeneration (`POST /api/runs/{run_id}/summary`), active-run cancellation (`POST /api/runs/{run_id}/cancel`), and permanent deletion (`DELETE /api/runs/{run_id}`, optionally gated by `ADMIN_API_KEY`). It streams logs and plots via WebSockets (supporting `?last_seq=<n>` resume and 25s keepalives), maintains `logs/checkpoints.sqlite` (`runs_index` + LangGraph checkpoints), persists partial artifacts on failure/cancellation, and reconciles interrupted runs on startup.
 * **Next.js UI (`ui/`):** A web-based workspace. Powered by `assistant-ui`, it provides:
   * A file browser matching the mounted data folder, optional custom **Run Name** input, and a **searchable Reference Run** picker.
   * A central tabbed workspace with **Summary** (shown first for finished runs with an auto-generated short summary), **Chat & Planning**, **Code Execution**, **Generated Plots**, and **Final Report** (displaying the concise primary report first and a collapsible **Detailed Audit & Provenance** appendix underneath).
@@ -193,7 +193,7 @@ If you want to run the python backend components or Next.js dev server outside o
    ```
 
 ### C. Advanced Configuration (`config.json`)
-You can fine-tune LLM backends (Gemini by default, or OpenRouter / DashScope / MiniMax / vLLM / OpenAI-compatible endpoints, including per-role overrides for Planner, Executor, and Critic), embeddings (keep `models/gemini-embedding-001` for compatibility with `./chroma_data`), sandbox limits, RAG ingestion, and Critic image caps using `config.json` at the root. For a detailed reference of all settings, presets, and environment variables, see the [Configuration Guide](docs/configuration.md).
+You can fine-tune LLM backends (Gemini by default, with root `config.json` setting `gemini-4-neon` for `planner` and `critic`, `gemini-4-hydrogen` for `executor`, and `gemini-3.5-flash` as top-level fallback/`summarizer`; or OpenRouter / DashScope / MiniMax / vLLM / OpenAI-compatible endpoints via `agents.<role>` or `<ROLE>_LLM_*` env vars), embeddings (keep `models/gemini-embedding-001` for compatibility with `./chroma_data`), sandbox limits, RAG ingestion, and Critic image caps using `config.json` at the root. For a detailed reference of all settings, presets, and environment variables, see the [Configuration Guide](docs/configuration.md).
 
 ---
 
@@ -223,7 +223,9 @@ Each completed run persists the following files inside `output/{thread_id}/`:
 * `analysis_pipeline.py`: A compiled MNE-Python script containing the successful code blocks.
 * `final_report.md`: Reader-first Markdown report starting with the Executive Summary, Methods/Results & Quality Assurance, and Visual Artifacts, followed after `<!-- AUDIT_APPENDIX_START -->` by the Detailed Audit & Provenance appendix (directive, metadata, plan, RAG queries, and code execution trace).
 * `run_memory.json`: Structured run metadata containing optional `name`, auto-generated `summary`, parameters, and results.
-* Generated Figures: Matplotlib plots saved as PNG files (`plot_*.png`).
+* Generated Figures: Matplotlib plots saved as PNG files (`plot_*.png` plus any figures saved directly by scripts).
+
+*(Failed or user-cancelled runs also persist partial executed code blocks, generated plots, and deterministic fallback summaries in SQLite checkpoints and `runs_index`.)*
 
 ---
 

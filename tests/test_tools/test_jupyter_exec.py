@@ -533,5 +533,57 @@ def test_should_bypass_proxy_for_local_gateway_when_proxy_env_set(monkeypatch):
     assert jupyter_exec_mod._should_bypass_proxy("https://api.example.com/v1") is False
 
 
+@patch("src.tools.jupyter_exec.get_or_create_kernel", return_value="probe-kernel-cb")
+@patch("websocket.create_connection")
+def test_probe_sandbox_environment_suppresses_parent_callbacks(mock_create_connection, _mock_kernel):
+    from langchain_core.callbacks import BaseCallbackHandler
+    from langchain_core.runnables import RunnableLambda
 
+    probe_payload = {
+        "packages": {"mne": "1.8.0"},
+        "mne_data": "/opt/mne_data",
+        "fsaverage_cached": True,
+        "freesurfer_available": False,
+        "cpu_count": 4,
+        "memory_limit": "24.0 GiB",
+        "mpl_backend": "Agg",
+    }
+
+    mock_ws = MagicMock()
+    mock_create_connection.return_value = mock_ws
+    with patch("uuid.uuid4") as mock_uuid:
+        mock_uuid.return_value.hex = "probe-msg-id"
+        mock_ws.recv.side_effect = [
+            json.dumps({
+                "header": {"msg_type": "stream"},
+                "parent_header": {"msg_id": "probe-msg-id"},
+                "content": {"text": json.dumps(probe_payload) + "\n"},
+            }),
+            json.dumps({
+                "header": {"msg_type": "execute_reply"},
+                "parent_header": {"msg_id": "probe-msg-id"},
+                "content": {"status": "ok"},
+            }),
+            json.dumps({
+                "header": {"msg_type": "status"},
+                "parent_header": {"msg_id": "probe-msg-id"},
+                "content": {"execution_state": "idle"},
+            }),
+        ]
+
+        seen = []
+
+        class _RecordingCB(BaseCallbackHandler):
+            def on_tool_start(self, serialized, input_str, **kwargs):
+                seen.append(("start", (serialized or {}).get("name")))
+
+            def on_tool_end(self, output, **kwargs):
+                seen.append(("end", str(output)))
+
+        info = RunnableLambda(lambda _: probe_sandbox_environment(force=True)).invoke(
+            {}, config={"callbacks": [_RecordingCB()]}
+        )
+
+    assert info == probe_payload
+    assert seen == []
 

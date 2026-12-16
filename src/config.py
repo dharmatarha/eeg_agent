@@ -56,6 +56,7 @@ DEFAULT_CONFIG = {
         "ws_gateway_url": "ws://localhost:8888",
         "jupyter_token": "eeg_adk_sandbox_token",
         "timeout": 300,
+        "http_timeout": 30.0,
         "memory_limit": "24g",
         "backend_memory_limit": "8g",
         "probe_on_plan": True

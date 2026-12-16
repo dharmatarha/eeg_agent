@@ -33,7 +33,7 @@ The system operates as a decoupled microservices architecture coordinated via a 
 
 The orchestration is built on a **State-Graph framework**, where a shared "State" dictionary is maintained and updated by each node, while Google ADK defines the individual agents and their tools.
 
-* **State Object:** Maintains fields for `user_directive`, `data_path`, `raw_metadata`, `analysis_plan`, `planner_feedback`, `execution_logs`, `generated_plots`, `error_count`, `retry_count`, `critic_feedback`, `is_approved`, as well as tracking fields `rag_history` (RAG citations) and `executed_code_blocks` (sandbox execution logs tagged with 1-based `iteration`).  
+* **State Object:** Maintains fields for `user_directive`, `data_path`, `raw_metadata`, `reference_run`, `analysis_plan`, `plan_approved`, `planner_feedback`, `execution_logs`, `generated_plots`, `error_count`, `retry_count`, `critic_feedback`, `is_approved`, as well as tracking fields `rag_history` (RAG citations) and `executed_code_blocks` (sandbox execution logs tagged with 1-based `iteration`).
 * **Persistence & Session Isolation:** Uses a shared, cached LangGraph `SqliteSaver` (`WAL` + `INCREMENTAL` auto-vacuum) to maintain state checkpoints across interruptions, prunes intermediate checkpoints after finalization (`prune_intermediate_checkpoints`), and pairs with `runs_index` for sidebar navigation. Each execution uses a unique timestamped thread ID (`run_YYYYMMDD_HHMMSS_uuid`) and optional custom `name`.
 * **Recursion Limits:** Hardcoded execution caps (`executor.max_retries`, default `5`) bound both runtime errors (`error_count`) and repeated Critic rejections (`retry_count`), cleanly terminating to `END` and report finalization rather than looping indefinitely.
 
@@ -56,12 +56,12 @@ The following tools are registered via Google ADK to facilitate high-fidelity EE
 | Tool Name | Input Parameters | Realistic Implementation Strategy |
 | :---- | :---- | :---- |
 | **scientific\_rag** | query (str), paradigm (str), target (str) | Cached ChromaDB collections (`neuroimage_methods` + `neuroimage_api` with local KV parent docstore), pre-populated with neuroimage methods papers, textbooks, and MNE-Python docs. Avoids live API rate limits and hallucinations. |
-| **stateful\_jupyter\_exec** | code\_string (str) | Connects to a Dockerized Kernel Gateway via WebSocket, synchronizing on both `execute_reply` and `iopub` `idle` to capture trailing `text/plain` logs and `image/png` Base64 plots while variables remain safely in RAM. |
-| **metadata\_extractor** | file\_path (str) | Peeks into EEG headers (`mne.io.read_raw(..., preload=False)`) to dump channels, sampling frequency, and annotations to JSON, strictly confined within `DATA_DIR`. |
+| **stateful\_jupyter\_exec** | code\_string (str) | Connects to a Dockerized Kernel Gateway via WebSocket (`response_format="content_and_artifact"`), synchronizing on both `execute_reply` and `iopub` `idle` to keep Base64 `image/png` plots out of LLM token context, strip ANSI codes, discard partial plots on cell failure, bypass local proxy env vars for internal gateways, and keep variables safely in RAM. |
+| **metadata\_extractor** | file\_path (str) | Peeks into EEG headers (`mne.io.read_raw(..., preload=False)`) to dump bounded channel names, sampling frequency, triggers, and annotations to JSON, strictly confined within `DATA_DIR`. |
 | **bids\_inspector** | bids\_root (str) | Crawls BIDS dataset structures (ignoring `derivatives`/`tmp` components), extracts subject lists, captures representative MNE raw headers mapped to `/mnt/data/...`, and enforces `DATA_DIR` containment. |
-| **dataset\_explorer** | action (str), path (str), pattern (str), max\_bytes (int) | Lists files, reads UTF-8 text sidecars with exact byte-limit truncation, and verifies cross-file header consistency strictly inside `DATA_DIR`. |
+| **dataset\_explorer** | action (str), path (str), pattern (str), max\_bytes (int) | Lists files, reads UTF-8 text sidecars with exact clamped byte-limit truncation, and verifies cross-file header consistency strictly inside `DATA_DIR`. |
 | **web\_search** | query (str) | `ddgs` DuckDuckGo search client to query API docs or troubleshoot error messages inside the sandbox. |
-| **read\_reference\_run\_file** | filename (str), reference\_thread\_id (str) | Inspects previous reference runs' code execution scripts and final reports (resolving by Run ID or custom Run Name) to reuse parameters. |
+| **read\_reference\_run\_file** | filename (str), reference\_thread\_id (str), max\_chars (int) | Inspects previous reference runs' code execution scripts and bounded final reports (resolving by Run ID or custom Run Name, prioritizing primary results before audit appendices) to reuse parameters. |
 
 ---
 
