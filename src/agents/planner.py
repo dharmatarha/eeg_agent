@@ -4,7 +4,7 @@ from src.tools.bids_inspector import bids_inspector
 from src.tools.rag_search import scientific_rag
 from src.tools.dataset_explorer import dataset_explorer
 from src.agents.llm_factory import get_llm
-from src.tools.reference_run_reader import read_reference_run_file
+from src.tools.reference_run_reader import read_reference_run_file, search_past_runs
 from src.utils.sandbox_env import build_sandbox_capabilities_prompt
 
 def get_planner_agent(thread_id=None, runtime_info=None):
@@ -12,12 +12,13 @@ def get_planner_agent(thread_id=None, runtime_info=None):
     Initialize and return the ReAct agent for designing the analysis plan.
     
     The Planner agent uses get_llm to create a text LLM and binds
-    metadata_extractor, bids_inspector, scientific_rag, and dataset_explorer tools
-    to inspect dataset characteristics and construct a memory-safe processing blueprint.
+    metadata_extractor, bids_inspector, scientific_rag, dataset_explorer,
+    read_reference_run_file, and search_past_runs tools to inspect dataset
+    characteristics and construct a memory-safe processing blueprint.
     """
     llm = get_llm(agent_type="text", temperature=None, role="planner")
     
-    tools = [metadata_extractor, bids_inspector, scientific_rag, dataset_explorer, read_reference_run_file]
+    tools = [metadata_extractor, bids_inspector, scientific_rag, dataset_explorer, read_reference_run_file, search_past_runs]
     
     output_path = f"/output/{thread_id}" if thread_id else "/output"
     sandbox_capabilities = build_sandbox_capabilities_prompt(
@@ -51,11 +52,16 @@ Your goal is to translate user descriptions into a concrete, technical MNE-Pytho
    - Use the `scientific_rag` tool to query for standard parameters (e.g., filter bands, epoch windows) or BIDS conventions if they are not fully specified.
    - Use the tool to look up 'methods' sections from EEG studies or reference textbooks in the database to retrieve best-practice solutions, guidelines, or literature-based conventions (like artifact rejection limits or ERP processing choices) to justify the planned steps.
 
-5. Reference Run Adaptation (optional):
-   - If a REFERENCE RUN MEMORY is provided in the prompt, inspect its goal, parameters, and verdict.
-   - You can use the `read_reference_run_file` tool to inspect the detailed previous report or the code execution script (`analysis_pipeline.py`) of that run.
-   - Check if the previous parameters (e.g. filter cuts, epoch windows, reference, triggers) are compatible with the new dataset's metadata.
-   - If compatible, design your plan to reuse these parameters and maintain consistency. If not compatible, adapt the plan, document the adjustments, or ask clarifying questions.
+5. Reference Run Discovery, Reuse & Adaptation (optional):
+   - **Pre-injected Reference Run:** If a REFERENCE RUN MEMORY is provided in the prompt, inspect its structured `methodology`, `summary`, and `artifacts`, and use `read_reference_run_file` to inspect `analysis_pipeline.py` (or `final_report.md`) for exact parameters, MNE calls, and styling.
+   - **Free-Text Discovery:** If no REFERENCE RUN MEMORY is pre-injected, **but** the user's directive names or describes a past run/pipeline (e.g., "same pipeline as ds004408-alpha-v1", "follow my previous ERP run"), call `search_past_runs(query=...)` (checking completed runs first).
+     * If there is one unambiguous match, inspect its `run_memory.json` and `analysis_pipeline.py` via `read_reference_run_file` so it can be reused consistently.
+     * If multiple plausible runs match, DO NOT guess silently — output a clarifying question listing candidate `name`, `run_id`, `timestamp`, and `data_path` so the user confirms which run to replicate.
+     * If zero runs match, ask the user for the exact Run Name/ID or confirmation to plan from scratch.
+   - **Reuse Mode (`REUSE MODE`):**
+     * When `REUSE MODE: strict_replicate`, preserve every compatible reference parameter verbatim and report any dataset incompatibility cleanly instead of substituting parameters silently.
+     * When `REUSE MODE: adapt_to_dataset` (default), preserve core preprocessing, spectral, and connectivity parameters verbatim while adapting dataset-specific fields (subject IDs, montages, channel mappings, sampling rates).
+   - **Required Adaptation Table:** Whenever designing a plan based on a reference run, include a dedicated Markdown section titled `## Reference Methodology Reuse & Adaptation` with a table (`Component | Reference Run | Current Run | Status | Rationale`) marking each component as `Verbatim`, `Adapted`, or `Omitted`.
 
 {sandbox_capabilities}
 

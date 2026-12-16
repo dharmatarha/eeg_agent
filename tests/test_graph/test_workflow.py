@@ -607,4 +607,67 @@ def test_planner_and_executor_truncate_oversized_reference_run(mock_get_planner,
     assert len(exec_prompt) < 10000
 
 
+@patch("src.graph.workflow.load_confined_reference_memory")
+@patch("src.graph.workflow.get_executor_agent")
+@patch("src.graph.workflow.get_planner_agent")
+def test_planner_node_promotes_discovered_reference_run_and_forwards_reuse_mode(
+    mock_get_planner, mock_get_executor, mock_load_ref
+):
+    from langchain_core.messages import AIMessage, ToolMessage
+    from src.graph.workflow import planner_node, executor_node
+
+    discovered_mem = {
+        "thread_id": "run_20261215_prev",
+        "name": "ds004408-alpha-v1",
+        "methodology": {"paradigm": "connectivity"},
+    }
+    mock_load_ref.return_value = discovered_mem
+
+    ai_tool_call = AIMessage(
+        content="",
+        tool_calls=[{
+            "name": "read_reference_run_file",
+            "args": {"filename": "analysis_pipeline.py", "reference_thread_id": "ds004408-alpha-v1"},
+            "id": "tc_ref_1",
+            "type": "tool_call",
+        }],
+    )
+    tool_resp = ToolMessage(
+        content=json.dumps({
+            "filename": "analysis_pipeline.py",
+            "reference_thread_id": "run_20261215_prev",
+            "content": "import mne",
+        }),
+        name="read_reference_run_file",
+        tool_call_id="tc_ref_1",
+    )
+    plan_msg = AIMessage(content="## Reference Methodology Reuse & Adaptation\n" + ("Plan detail step. " * 10))
+
+    mock_planner = MagicMock()
+    mock_planner.invoke.return_value = {"messages": [ai_tool_call, tool_resp, plan_msg]}
+    mock_get_planner.return_value = mock_planner
+
+    out = planner_node({
+        "user_directive": "Follow ds004408-alpha-v1",
+        "data_path": "/mnt/data/ds004408",
+        "raw_metadata": "{}",
+        "reuse_mode": "strict_replicate",
+    })
+    mock_load_ref.assert_called_once_with("run_20261215_prev")
+    assert out["reference_run"] == discovered_mem
+
+    mock_exec = MagicMock()
+    mock_exec.invoke.return_value = {"messages": []}
+    mock_get_executor.return_value = mock_exec
+    executor_node({
+        "analysis_plan": out["analysis_plan"],
+        "reference_run": out["reference_run"],
+        "reuse_mode": "strict_replicate",
+    })
+    exec_prompt = mock_exec.invoke.call_args.args[0]["messages"][0].content
+    assert "REUSE MODE: strict_replicate" in exec_prompt
+    assert "ds004408-alpha-v1" in exec_prompt
+
+
+
 

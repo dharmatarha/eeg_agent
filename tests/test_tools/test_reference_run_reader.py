@@ -128,3 +128,119 @@ def test_reference_run_reader_truncates_oversized_files(mock_exists):
     assert "Primary findings" in res["content"]
     assert "Detailed Audit & Provenance" not in res["content"]
 
+
+def test_search_past_runs_missing_db_returns_empty(tmp_path):
+    from src.tools.reference_run_reader import search_past_runs
+
+    missing_db = str(tmp_path / "does_not_exist.sqlite")
+    with patch("src.tools.reference_run_reader._get_db_path", return_value=missing_db):
+        res = json.loads(search_past_runs.invoke({"query": "alpha"}))
+    assert res["total_matched"] == 0
+    assert res["returned"] == 0
+    assert res["runs"] == []
+
+
+def test_search_past_runs_queries_filters_and_bounds_limit(tmp_path):
+    from src.tools.reference_run_reader import (
+        MAX_SEARCH_RUNS_LIMIT,
+        MAX_SEARCH_SUMMARY_CHARS,
+        search_past_runs,
+    )
+    from src.web.db import init_db, insert_run
+
+    db_path = str(tmp_path / "checkpoints.sqlite")
+    init_db(db_path)
+    for idx in range(30):
+        insert_run(
+            db_path=db_path,
+            run_id=f"run_20261215_0000{idx:02d}_abcd",
+            timestamp=f"2026-12-15T10:{idx:02d}:00",
+            directive="Alpha connectivity analysis",
+            status="completed" if idx % 2 == 0 else "failed",
+            is_approved=(idx == 28),
+            data_path="/mnt/data/ds004408",
+            name=f"alpha-run-{idx}",
+            summary="S" * 500 if idx == 28 else f"Summary {idx}",
+        )
+
+    with patch("src.tools.reference_run_reader._get_db_path", return_value=db_path):
+        # Clamp limit to MAX_SEARCH_RUNS_LIMIT
+        all_completed = json.loads(search_past_runs.invoke({
+            "query": "alpha",
+            "status": "completed",
+            "limit": 100,
+        }))
+        assert all_completed["total_matched"] == 15
+        assert all_completed["returned"] == 15
+
+        # Approved-only filtering + summary truncation
+        approved = json.loads(search_past_runs.invoke({
+            "query": "alpha",
+            "status": "completed",
+            "approved_only": True,
+            "limit": 5,
+        }))
+        assert approved["returned"] == 1
+        assert approved["runs"][0]["name"] == "alpha-run-28"
+        assert len(approved["runs"][0]["summary"]) <= MAX_SEARCH_SUMMARY_CHARS
+
+        # Create 30 matching runs to verify MAX_SEARCH_RUNS_LIMIT enforcement
+        all_any_status = json.loads(search_past_runs.invoke({
+            "query": "alpha",
+            "status": "",
+            "limit": 999,
+        }))
+        assert all_any_status["total_matched"] == 30
+        assert all_any_status["returned"] == MAX_SEARCH_RUNS_LIMIT
+
+
+def test_format_reference_run_for_prompt_prioritizes_methodology_and_omits_raw_metadata():
+    from src.tools.reference_run_reader import format_reference_run_for_prompt
+
+    ref = {
+        "raw_metadata": {"ch_names": ["C" + str(i) for i in range(500)], "huge_blob": "X" * 15000},
+        "analysis_plan": "Plan details " * 500,
+        "critic_feedback": "APPROVE " * 400,
+        "thread_id": "run_ref_1",
+        "name": "ds004408-alpha-v1",
+        "is_approved": True,
+        "summary": "Computed PSD and alpha imcoh.",
+        "methodology": {"paradigm": "connectivity", "spectral": {"method": "welch", "n_fft": 1024}},
+        "artifacts": {"pipeline_script": "output/run_ref_1/analysis_pipeline.py"},
+    }
+    formatted = format_reference_run_for_prompt(ref, max_chars=8000)
+    assert len(formatted) <= 8020
+    assert '"thread_id": "run_ref_1"' in formatted
+    assert '"ds004408-alpha-v1"' in formatted
+    assert '"methodology"' in formatted
+    assert '"n_fft": 1024' in formatted
+    assert '"raw_metadata"' not in formatted
+    assert "huge_blob" not in formatted
+
+
+def test_load_confined_reference_memory_resolves_name_and_blocks_escape(tmp_path):
+    from src.tools.reference_run_reader import load_confined_reference_memory
+    from src.web.db import init_db, insert_run
+
+    db_path = str(tmp_path / "checkpoints.sqlite")
+    out_dir = tmp_path / "output"
+    out_dir.mkdir()
+    run_id = "run_20261215_named_1"
+    (out_dir / run_id).mkdir()
+    (out_dir / run_id / "run_memory.json").write_text(json.dumps({
+        "thread_id": run_id,
+        "name": "my-erp-baseline",
+        "methodology": {"paradigm": "ERP"},
+    }))
+
+    init_db(db_path)
+    insert_run(db_path, run_id, "2026-12-15T12:00:00", "ERP", "completed", True, "/mnt/data/a.fif", name="my-erp-baseline")
+
+    loaded = load_confined_reference_memory("my-erp-baseline", output_base_dir=str(out_dir), db_path=db_path)
+    assert loaded is not None
+    assert loaded["thread_id"] == run_id
+    assert loaded["methodology"]["paradigm"] == "ERP"
+
+    assert load_confined_reference_memory("../secret", output_base_dir=str(out_dir), db_path=db_path) is None
+
+

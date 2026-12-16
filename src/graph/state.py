@@ -7,6 +7,7 @@ class AgentState(TypedDict):
     raw_metadata: str
     analysis_plan: str
     reference_run: Any
+    reuse_mode: str
     
     # Executor state
     execution_logs: List[str]

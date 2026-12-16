@@ -222,7 +222,7 @@ You can fine-tune LLM backends (Gemini by default, with root `config.json` setti
 Each completed run persists the following files inside `output/{thread_id}/`:
 * `analysis_pipeline.py`: A compiled MNE-Python script containing the successful code blocks.
 * `final_report.md`: Reader-first Markdown report starting with the Executive Summary, Methods/Results & Quality Assurance, and Visual Artifacts, followed after `<!-- AUDIT_APPENDIX_START -->` by the Detailed Audit & Provenance appendix (directive, metadata, plan, RAG queries, and code execution trace).
-* `run_memory.json`: Structured run metadata containing optional `name`, auto-generated `summary`, parameters, and results.
+* `run_memory.json`: Structured run metadata containing optional `name`, auto-generated `summary`, `reuse_mode`, extracted `methodology` parameters (`preprocessing`, `epoching`, `spectral`, `connectivity`, `source_space`, `libraries`), and artifact links.
 * Generated Figures: Matplotlib plots saved as PNG files (`plot_*.png` plus any figures saved directly by scripts).
 
 *(Failed or user-cancelled runs also persist partial executed code blocks, generated plots, and deterministic fallback summaries in SQLite checkpoints and `runs_index`.)*

@@ -1753,3 +1753,53 @@ def test_get_run_state_active_prefers_iter_streamed_plots(client):
         cb.loop.close()
 
 
+def test_create_run_passes_reuse_mode_and_callback_logs_search_past_runs(client):
+    import uuid
+    import src.web.server as srv
+
+    captured = {}
+
+    async def fake_loop(run_id: str):
+        captured["reuse_mode"] = srv.active_run["initial_state"].get("reuse_mode")
+        srv.active_run = None
+
+    with patch("src.web.server.run_execution_loop", side_effect=fake_loop):
+        resp = client.post(
+            "/api/runs",
+            json={
+                "data_path": "sample.fif",
+                "directive": "Follow ref",
+                "reuse_mode": "strict_replicate",
+            },
+        )
+    assert resp.status_code == 200
+    assert captured.get("reuse_mode") == "strict_replicate"
+
+    events = []
+
+    async def collect(ev):
+        events.append(ev)
+
+    loop = asyncio.new_event_loop()
+    try:
+        cb = srv.AgentProgressCallbackHandler("run_cb_search", loop, collect)
+
+        def _fire_callbacks():
+            tid = uuid.uuid4()
+            cb.on_tool_start({"name": "search_past_runs"}, json.dumps({"query": "alpha"}), run_id=tid)
+            cb.on_tool_end(json.dumps({"returned": 1}), run_id=tid)
+
+        async def _drive():
+            await asyncio.to_thread(_fire_callbacks)
+            await asyncio.sleep(0.05)
+
+        with patch.object(srv, "active_run", {"run_id": "run_cb_search", "phase": srv.RunPhase.PLANNING}):
+            loop.run_until_complete(_drive())
+        msgs = [e.get("message", "") for e in events]
+        assert any("Searching past runs matching 'alpha'" in m for m in msgs)
+        assert any("Past run search completed." in m for m in msgs)
+    finally:
+        loop.close()
+
+
+

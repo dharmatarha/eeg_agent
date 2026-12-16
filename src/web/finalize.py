@@ -23,6 +23,7 @@ logger = logging.getLogger("eeg_agent.finalize")
 AUDIT_APPENDIX_MARKER = "<!-- AUDIT_APPENDIX_START -->"
 _ANSI_ESCAPE_RE = re.compile(r"\x1b\[[0-9;?]*[A-Za-z]|\x1b\][^\x07]*(?:\x07|\x1b\\)")
 MAX_REPORT_LOG_CHARS = 20000
+METHODOLOGY_SCHEMA_VERSION = 1
 
 
 def _sanitize_docstring_text(text: str) -> str:
@@ -208,6 +209,454 @@ def generate_run_summary(
     )
 
 
+def _extract_call_args(text: str, func_pattern: str) -> list[str]:
+    """Return balanced inner argument strings for calls matching `func_pattern(`."""
+    results: list[str] = []
+    for match in re.finditer(rf"{func_pattern}\s*\(", text):
+        start = match.end()
+        depth = 1
+        idx = start
+        in_quote: Optional[str] = None
+        escaped = False
+        while idx < len(text) and depth > 0:
+            ch = text[idx]
+            if escaped:
+                escaped = False
+            elif in_quote:
+                if ch == "\\":
+                    escaped = True
+                elif ch == in_quote:
+                    in_quote = None
+            else:
+                if ch in ("'", '"'):
+                    in_quote = ch
+                elif ch == "(":
+                    depth += 1
+                elif ch == ")":
+                    depth -= 1
+                    if depth == 0:
+                        results.append(text[start:idx])
+                        break
+            idx += 1
+    return results
+
+
+def _split_top_level_args(args_str: str) -> list[str]:
+    """Split top-level comma-separated call arguments without splitting brackets or quotes."""
+    parts: list[str] = []
+    buf: list[str] = []
+    depth = 0
+    in_quote: Optional[str] = None
+    escaped = False
+    for ch in args_str:
+        if escaped:
+            buf.append(ch)
+            escaped = False
+            continue
+        if in_quote:
+            buf.append(ch)
+            if ch == "\\":
+                escaped = True
+            elif ch == in_quote:
+                in_quote = None
+            continue
+        if ch in ("'", '"'):
+            in_quote = ch
+            buf.append(ch)
+        elif ch in "([{":
+            depth += 1
+            buf.append(ch)
+        elif ch in ")]}":
+            depth = max(0, depth - 1)
+            buf.append(ch)
+        elif ch == "," and depth == 0:
+            item = "".join(buf).strip()
+            if item:
+                parts.append(item)
+            buf = []
+        else:
+            buf.append(ch)
+    tail = "".join(buf).strip()
+    if tail:
+        parts.append(tail)
+    return parts
+
+
+def _parse_scalar_token(raw: str):
+    """Parse simple numeric/string/bool literals safely without eval."""
+    val = raw.strip()
+    if not val:
+        return None
+    if (val.startswith("'") and val.endswith("'")) or (val.startswith('"') and val.endswith('"')):
+        return val[1:-1]
+    if val == "None":
+        return None
+    if val == "True":
+        return True
+    if val == "False":
+        return False
+    try:
+        if "." in val or "e" in val.lower():
+            return float(val)
+        return int(val)
+    except ValueError:
+        return None
+
+
+def _parse_call_kwargs(args_str: str) -> tuple[list[str], dict[str, str]]:
+    positional: list[str] = []
+    kwargs: dict[str, str] = {}
+    for token in _split_top_level_args(args_str):
+        eq_idx = -1
+        depth = 0
+        in_quote: Optional[str] = None
+        escaped = False
+        for i, ch in enumerate(token):
+            if escaped:
+                escaped = False
+            elif in_quote:
+                if ch == "\\":
+                    escaped = True
+                elif ch == in_quote:
+                    in_quote = None
+            elif ch in ("'", '"'):
+                in_quote = ch
+            elif ch in "([{":
+                depth += 1
+            elif ch in ")]}":
+                depth = max(0, depth - 1)
+            elif ch == "=" and depth == 0:
+                if i + 1 < len(token) and token[i + 1] == "=":
+                    break
+                eq_idx = i
+                break
+        if eq_idx > 0:
+            key = token[:eq_idx].strip()
+            if key.isidentifier():
+                kwargs[key] = token[eq_idx + 1 :].strip()
+                continue
+        positional.append(token)
+    return positional, kwargs
+
+
+def _to_float_or_none(raw: Optional[str]) -> Optional[float]:
+    if raw is None:
+        return None
+    parsed = _parse_scalar_token(raw)
+    if isinstance(parsed, (int, float)) and not isinstance(parsed, bool):
+        return float(parsed)
+    return None
+
+
+def _to_float_list(raw: Optional[str]) -> Optional[list[float]]:
+    if not raw:
+        return None
+    stripped = raw.strip()
+    if stripped.startswith(("[", "(")) and stripped.endswith(("]", ")")):
+        vals = [_to_float_or_none(item) for item in _split_top_level_args(stripped[1:-1])]
+        nums = [v for v in vals if v is not None]
+        return nums or None
+    single = _to_float_or_none(stripped)
+    return [single] if single is not None else None
+
+
+def _extract_methodology_heuristic(code_text: str, analysis_plan: str = "") -> dict:
+    """Deterministically extract structured EEG analysis parameters from executed code and plan."""
+    code = code_text or ""
+    plan = analysis_plan or ""
+
+    preprocessing: dict = {
+        "resample_hz": None,
+        "bandpass_hz": None,
+        "fir_design": None,
+        "notch_hz": None,
+        "reference": None,
+        "montage": None,
+        "bad_channels_handling": None,
+        "ica": {
+            "enabled": False,
+            "method": None,
+            "n_components": None,
+            "excluded_labels": [],
+        },
+    }
+    epoching: dict = {
+        "mode": None,
+        "duration_sec": None,
+        "tmin_sec": None,
+        "tmax_sec": None,
+        "baseline": None,
+    }
+    spectral: dict = {
+        "method": None,
+        "fmin_hz": None,
+        "fmax_hz": None,
+        "n_fft": None,
+    }
+    connectivity: dict = {
+        "method": None,
+        "mode": None,
+        "fmin_hz": None,
+        "fmax_hz": None,
+        "faverage": None,
+    }
+    source_space: dict = {
+        "enabled": False,
+        "template": None,
+        "inverse_method": None,
+    }
+
+    for args_str in _extract_call_args(code, r"\.filter"):
+        pos, kw = _parse_call_kwargs(args_str)
+        l_raw = kw.get("l_freq") if "l_freq" in kw else (pos[0] if len(pos) >= 1 else None)
+        h_raw = kw.get("h_freq") if "h_freq" in kw else (pos[1] if len(pos) >= 2 else None)
+        l_val = _to_float_or_none(l_raw)
+        h_val = _to_float_or_none(h_raw)
+        if l_val is not None or h_val is not None:
+            preprocessing["bandpass_hz"] = [l_val, h_val]
+        if "fir_design" in kw:
+            fir = _parse_scalar_token(kw["fir_design"])
+            if isinstance(fir, str):
+                preprocessing["fir_design"] = fir
+
+    for args_str in _extract_call_args(code, r"\.notch_filter"):
+        pos, kw = _parse_call_kwargs(args_str)
+        freqs_raw = kw.get("freqs") if "freqs" in kw else (pos[0] if pos else None)
+        freqs = _to_float_list(freqs_raw)
+        if freqs:
+            preprocessing["notch_hz"] = freqs
+
+    for args_str in _extract_call_args(code, r"\.resample"):
+        pos, kw = _parse_call_kwargs(args_str)
+        sfreq_raw = kw.get("sfreq") if "sfreq" in kw else (pos[0] if pos else None)
+        sfreq = _to_float_or_none(sfreq_raw)
+        if sfreq is not None:
+            preprocessing["resample_hz"] = sfreq
+
+    for args_str in _extract_call_args(code, r"\.set_eeg_reference"):
+        pos, kw = _parse_call_kwargs(args_str)
+        ref_raw = kw.get("ref_channels") if "ref_channels" in kw else (pos[0] if pos else None)
+        if ref_raw:
+            parsed_ref = _parse_scalar_token(ref_raw)
+            preprocessing["reference"] = parsed_ref if parsed_ref is not None else ref_raw.strip()
+
+    for args_str in _extract_call_args(code, r"(?:\bmne\.channels\.|\b)make_standard_montage"):
+        pos, kw = _parse_call_kwargs(args_str)
+        m_raw = kw.get("kind") if "kind" in kw else (pos[0] if pos else None)
+        if m_raw:
+            parsed_m = _parse_scalar_token(m_raw)
+            if isinstance(parsed_m, str):
+                preprocessing["montage"] = parsed_m
+
+    for args_str in _extract_call_args(code, r"\.set_montage"):
+        pos, kw = _parse_call_kwargs(args_str)
+        m_raw = kw.get("montage") if "montage" in kw else (pos[0] if pos else None)
+        if m_raw:
+            parsed_m = _parse_scalar_token(m_raw)
+            if isinstance(parsed_m, str):
+                preprocessing["montage"] = parsed_m
+
+    if ".interpolate_bads(" in code:
+        preprocessing["bad_channels_handling"] = "interpolate_bads"
+
+    for args_str in _extract_call_args(code, r"(?:\bmne\.preprocessing\.|\b)ICA"):
+        preprocessing["ica"]["enabled"] = True
+        pos, kw = _parse_call_kwargs(args_str)
+        if "method" in kw:
+            m_val = _parse_scalar_token(kw["method"])
+            if isinstance(m_val, str):
+                preprocessing["ica"]["method"] = m_val
+        n_raw = kw.get("n_components") if "n_components" in kw else (pos[0] if pos else None)
+        if n_raw:
+            n_val = _parse_scalar_token(n_raw)
+            if isinstance(n_val, (int, float)) and not isinstance(n_val, bool):
+                preprocessing["ica"]["n_components"] = n_val
+
+    for args_str in _extract_call_args(code, r"(?:\bmne\.|\b)make_fixed_length_epochs"):
+        _, kw = _parse_call_kwargs(args_str)
+        epoching["mode"] = "fixed_length"
+        dur = _to_float_or_none(kw.get("duration"))
+        if dur is not None:
+            epoching["duration_sec"] = dur
+
+    for args_str in _extract_call_args(code, r"(?:\bmne\.|\b)Epochs"):
+        pos, kw = _parse_call_kwargs(args_str)
+        epoching["mode"] = "event_locked"
+        tmin_val = _to_float_or_none(kw.get("tmin") if "tmin" in kw else (pos[3] if len(pos) >= 4 else None))
+        tmax_val = _to_float_or_none(kw.get("tmax") if "tmax" in kw else (pos[4] if len(pos) >= 5 else None))
+        if tmin_val is not None:
+            epoching["tmin_sec"] = tmin_val
+        if tmax_val is not None:
+            epoching["tmax_sec"] = tmax_val
+        if "baseline" in kw:
+            epoching["baseline"] = kw["baseline"].strip()
+
+    for args_str in _extract_call_args(code, r"(?:\bmne\.time_frequency\.|\b)psd_array_welch"):
+        _, kw = _parse_call_kwargs(args_str)
+        spectral["method"] = "welch"
+        for key, out_key in (("fmin", "fmin_hz"), ("fmax", "fmax_hz")):
+            num = _to_float_or_none(kw.get(key))
+            if num is not None:
+                spectral[out_key] = num
+        if "n_fft" in kw:
+            n_fft = _parse_scalar_token(kw["n_fft"])
+            if isinstance(n_fft, int) and not isinstance(n_fft, bool):
+                spectral["n_fft"] = n_fft
+
+    for args_str in _extract_call_args(code, r"\.compute_psd"):
+        _, kw = _parse_call_kwargs(args_str)
+        method_val = _parse_scalar_token(kw["method"]) if "method" in kw else "welch"
+        if isinstance(method_val, str):
+            spectral["method"] = method_val
+        for key, out_key in (("fmin", "fmin_hz"), ("fmax", "fmax_hz")):
+            num = _to_float_or_none(kw.get(key))
+            if num is not None:
+                spectral[out_key] = num
+        if "n_fft" in kw:
+            n_fft = _parse_scalar_token(kw["n_fft"])
+            if isinstance(n_fft, int) and not isinstance(n_fft, bool):
+                spectral["n_fft"] = n_fft
+
+    for args_str in _extract_call_args(code, r"(?:\bmne_connectivity\.|\b)spectral_connectivity_(?:epochs|time)"):
+        _, kw = _parse_call_kwargs(args_str)
+        if "method" in kw:
+            m_val = _parse_scalar_token(kw["method"])
+            connectivity["method"] = m_val if m_val is not None else kw["method"].strip()
+        if "mode" in kw:
+            mode_val = _parse_scalar_token(kw["mode"])
+            if isinstance(mode_val, str):
+                connectivity["mode"] = mode_val
+        for key, out_key in (("fmin", "fmin_hz"), ("fmax", "fmax_hz")):
+            num = _to_float_or_none(kw.get(key))
+            if num is None:
+                num_list = _to_float_list(kw.get(key))
+                if num_list:
+                    num = num_list[0]
+            if num is not None:
+                connectivity[out_key] = num
+        if "faverage" in kw:
+            fav = _parse_scalar_token(kw["faverage"])
+            if isinstance(fav, bool):
+                connectivity["faverage"] = fav
+
+    if any(tok in code for tok in ("fetch_fsaverage", "setup_source_space", "make_inverse_operator", "apply_inverse")):
+        source_space["enabled"] = True
+        if "fsaverage" in code:
+            source_space["template"] = "fsaverage"
+        for args_str in _extract_call_args(code, r"(?:\bmne\.minimum_norm\.|\b)apply_inverse"):
+            _, kw = _parse_call_kwargs(args_str)
+            if "method" in kw:
+                inv_m = _parse_scalar_token(kw["method"])
+                if isinstance(inv_m, str):
+                    source_space["inverse_method"] = inv_m
+
+    pkg_map = {
+        "mne": "mne",
+        "mne_bids": "mne-bids",
+        "mne_connectivity": "mne-connectivity",
+        "mne_bids_pipeline": "mne-bids-pipeline",
+        "nibabel": "nibabel",
+        "nilearn": "nilearn",
+        "scipy": "scipy",
+        "numpy": "numpy",
+        "pandas": "pandas",
+        "sklearn": "scikit-learn",
+        "matplotlib": "matplotlib",
+    }
+    imported = set()
+    for match in re.finditer(r"^\s*(?:import|from)\s+([a-zA-Z0-9_]+)", code, flags=re.MULTILINE):
+        mod = match.group(1)
+        if mod in pkg_map:
+            imported.add(pkg_map[mod])
+
+    combined_lower = (code + "\n" + plan).lower()
+    if source_space["enabled"]:
+        paradigm = "source-space"
+    elif connectivity["method"] is not None or "connectivity" in combined_lower:
+        paradigm = "connectivity"
+    elif epoching["mode"] == "event_locked" or "erp" in combined_lower or "evoked" in combined_lower:
+        paradigm = "ERP"
+    elif spectral["method"] is not None or "psd" in combined_lower or "spectrum" in combined_lower:
+        paradigm = "spectral"
+    elif "resting" in combined_lower:
+        paradigm = "resting-state"
+    else:
+        paradigm = "general"
+
+    return {
+        "schema_version": METHODOLOGY_SCHEMA_VERSION,
+        "paradigm": paradigm,
+        "preprocessing": preprocessing,
+        "epoching": epoching,
+        "spectral": spectral,
+        "connectivity": connectivity,
+        "source_space": source_space,
+        "libraries": sorted(imported),
+    }
+
+
+def _merge_non_null(base: dict, override: dict) -> dict:
+    """Recursively merge non-null fields from `override` onto `base`, preserving nested dict types."""
+    merged = dict(base)
+    for k, v in override.items():
+        if v is None:
+            continue
+        if isinstance(merged.get(k), dict):
+            if isinstance(v, dict):
+                merged[k] = _merge_non_null(merged[k], v)
+            continue
+        if isinstance(merged.get(k), list) and not isinstance(v, list):
+            continue
+        merged[k] = v
+    return merged
+
+
+def extract_methodology_metadata(
+    analysis_plan: str,
+    successful_code: list[str],
+    critic_feedback: str = "",
+    use_llm: bool = True,
+) -> dict:
+    """Extract normalized methodology metadata from executed scripts, using LLM refinement when enabled."""
+    code_text = "\n\n".join(successful_code or [])
+    baseline = _extract_methodology_heuristic(code_text, analysis_plan)
+    if not use_llm or not (code_text.strip() or (analysis_plan or "").strip()):
+        return baseline
+
+    try:
+        from langchain_core.messages import HumanMessage
+        from src.agents.llm_factory import get_llm
+
+        llm = get_llm(agent_type="text", temperature=0.0, role="summarizer")
+        bounded_code = code_text[:10000]
+        bounded_plan = (analysis_plan or "")[:4000]
+        bounded_critic = (critic_feedback or "")[:2000]
+        prompt = (
+            "Extract the executed EEG analysis parameters into a SINGLE valid JSON object "
+            "matching the schema below. Output ONLY raw JSON (no markdown commentary). "
+            "Set any unused fields to null.\n\n"
+            f"Baseline heuristic extraction (preserve schema keys and schema_version={METHODOLOGY_SCHEMA_VERSION}):\n"
+            f"{json.dumps(baseline, indent=2)}\n\n"
+            f"Executed Code:\n{bounded_code}\n\n"
+            f"Analysis Plan (excerpt):\n{bounded_plan}\n\n"
+            f"Critic Feedback (excerpt):\n{bounded_critic}\n"
+        )
+        response = llm.invoke([HumanMessage(content=prompt)])
+        raw_text = normalize_llm_text(getattr(response, "content", response))
+        fenced = re.search(r"```(?:json)?\s*([\s\S]*?)```", raw_text, flags=re.IGNORECASE)
+        if fenced:
+            raw_text = fenced.group(1).strip()
+        parsed = json.loads(raw_text)
+        if isinstance(parsed, dict):
+            merged = _merge_non_null(baseline, parsed)
+            merged["schema_version"] = METHODOLOGY_SCHEMA_VERSION
+            return merged
+    except Exception as e:
+        logger.warning("LLM methodology extraction failed, using heuristic baseline: %s", e)
+
+    return baseline
+
+
 def finalize_run(
     app,
     config: dict,
@@ -332,6 +781,12 @@ def finalize_run(
         plot_count=len(plot_files),
         use_llm=should_use_llm,
     )
+    methodology = extract_methodology_metadata(
+        analysis_plan=state_data.get("analysis_plan", ""),
+        successful_code=successful_code,
+        critic_feedback=state_data.get("critic_feedback", ""),
+        use_llm=should_use_llm,
+    )
 
     # --- Generate final_report.md (primary results first, audit appendix second) ---
     report_path = os.path.join(output_dir, "final_report.md")
@@ -418,6 +873,8 @@ def finalize_run(
             "thread_id": thread_id,
             "name": clean_name,
             "summary": summary,
+            "reuse_mode": state_data.get("reuse_mode") or "adapt_to_dataset",
+            "methodology": methodology,
             "timestamp": datetime.now().isoformat(),
             "user_directive": directive,
             "data_path": container_data_path,
@@ -452,5 +909,6 @@ def finalize_run(
         "memory_path": memory_path,
         "name": clean_name,
         "summary": summary,
+        "methodology": methodology,
         "is_approved": state_data.get("is_approved", False),
     }

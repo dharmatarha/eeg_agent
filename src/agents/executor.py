@@ -52,8 +52,8 @@ MULTI-SUBJECT / BIDS SAFETY CONSTRAINTS:
   * Save intermediate subject results to `{output_path}/` (which maps to host directory) to avoid keeping all epoched data in RAM.
 
 REFERENCE RUN REUSE (optional):
-- If a REFERENCE RUN MEMORY is provided, you have access to the `read_reference_run_file` tool to inspect the successful script ('analysis_pipeline.py') or detailed report of the previous run.
-- You can reuse, adapt, or import logic from it to maintain code consistency.
+- If a REFERENCE RUN MEMORY is provided (and especially when `artifacts.pipeline_script` is present), call `read_reference_run_file` on `'analysis_pipeline.py'` (or `'final_report.md'`) with the reference `thread_id` before writing code so you replicate exact MNE calls, filter/epoch/spectral configurations, connectivity conventions, and figure layouts.
+- Follow the `REUSE MODE` (`strict_replicate` vs. `adapt_to_dataset`) and the Analysis Plan's `Reference Methodology Reuse & Adaptation` table strictly, keeping `Verbatim` parameters identical while applying any approved `Adapted` adjustments.
 
 Return a summary of what was executed and if any plots were generated."""
 

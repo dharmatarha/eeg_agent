@@ -180,6 +180,9 @@ class AgentProgressCallbackHandler(BaseCallbackHandler):
             msg = "📂 Exploring dataset directory..."
         elif name == "read_reference_run_file":
             msg = "📖 Reading reference run files for code consistency..."
+        elif name == "search_past_runs":
+            query = parsed_input.get("query", input_str) if isinstance(parsed_input, dict) else input_str
+            msg = f"🔎 Searching past runs matching '{query}'..."
         else:
             msg = f"Executing tool: {name}..."
 
@@ -273,6 +276,12 @@ class AgentProgressCallbackHandler(BaseCallbackHandler):
                 "type": "status",
                 "phase": phase_str,
                 "message": "🌐 Web search completed.",
+            })
+        elif name == "search_past_runs":
+            self._broadcast({
+                "type": "status",
+                "phase": phase_str,
+                "message": "🔎 Past run search completed.",
             })
 
     def on_chain_start(
@@ -433,6 +442,10 @@ class CreateRunRequest(BaseModel):
     )
     name: Optional[str] = Field(
         None, description="Optional human-readable name for the run"
+    )
+    reuse_mode: Literal["adapt_to_dataset", "strict_replicate"] = Field(
+        "adapt_to_dataset",
+        description="How to apply a referenced run's methodology ('adapt_to_dataset' or 'strict_replicate')",
     )
 
 
@@ -1332,6 +1345,7 @@ async def create_run(req: CreateRunRequest):
             "data_path": container_data_path,
             "raw_metadata": "",
             "reference_run": reference_run_memory,
+            "reuse_mode": req.reuse_mode,
             "analysis_plan": "",
             "execution_logs": [],
             "generated_plots": [],

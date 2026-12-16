@@ -449,4 +449,89 @@ class TestFinalizeRun:
         assert "\x1b" not in report_md
         assert "````" in report_md
 
+    def test_extract_methodology_metadata_heuristic_and_llm_merge(self):
+        """Heuristic extraction captures MNE parameters and merges non-null LLM refinements cleanly."""
+        from src.web.finalize import extract_methodology_metadata
+
+        code = [
+            "import mne\nimport mne_bids\nimport mne_connectivity\nimport numpy as np\n"
+            "raw.resample(250)\n"
+            "raw.filter(l_freq=0.5, h_freq=40.0, fir_design='firwin')\n"
+            "raw.notch_filter([50.0, 60.0])\n"
+            "raw.set_montage('biosemi128')\n"
+            "raw.interpolate_bads(reset_bads=True)\n"
+            "raw.set_eeg_reference('average', projection=False)\n"
+            "spec = raw.compute_psd(method='welch', fmin=0.5, fmax=40.0, n_fft=1024)\n"
+            "epochs = mne.make_fixed_length_epochs(raw, duration=5.0, preload=True)\n"
+            "con = mne_connectivity.spectral_connectivity_epochs(epochs, method='imcoh', mode='multitaper', fmin=8.0, fmax=12.0, faverage=True)\n"
+        ]
+        heur = extract_methodology_metadata("Compute alpha connectivity", code, use_llm=False)
+        assert heur["schema_version"] == 1
+        assert heur["paradigm"] == "connectivity"
+        assert heur["preprocessing"]["resample_hz"] == 250.0
+        assert heur["preprocessing"]["bandpass_hz"] == [0.5, 40.0]
+        assert heur["preprocessing"]["fir_design"] == "firwin"
+        assert heur["preprocessing"]["notch_hz"] == [50.0, 60.0]
+        assert heur["preprocessing"]["montage"] == "biosemi128"
+        assert heur["preprocessing"]["reference"] == "average"
+        assert heur["preprocessing"]["bad_channels_handling"] == "interpolate_bads"
+        assert heur["epoching"]["mode"] == "fixed_length"
+        assert heur["epoching"]["duration_sec"] == 5.0
+        assert heur["spectral"] == {"method": "welch", "fmin_hz": 0.5, "fmax_hz": 40.0, "n_fft": 1024}
+        assert heur["connectivity"] == {"method": "imcoh", "mode": "multitaper", "fmin_hz": 8.0, "fmax_hz": 12.0, "faverage": True}
+        assert set(["mne", "mne-bids", "mne-connectivity", "numpy"]).issubset(set(heur["libraries"]))
+
+        # LLM refinement merges non-null fields without wiping heuristic values on null fields
+        mock_llm = MagicMock()
+        mock_llm.invoke.return_value = MagicMock(
+            content='```json\n{"schema_version": 99, "preprocessing": {"bandpass_hz": null, "ica": {"enabled": false}}, "notes": "Alpha imcoh pipeline"}\n```'
+        )
+        with patch("src.agents.llm_factory.get_llm", return_value=mock_llm):
+            merged = extract_methodology_metadata("Plan", code, use_llm=True)
+        assert merged["schema_version"] == 1
+        assert merged["preprocessing"]["bandpass_hz"] == [0.5, 40.0]
+        assert merged["notes"] == "Alpha imcoh pipeline"
+
+        # Invalid/failed LLM output falls back cleanly to heuristic baseline
+        with patch("src.agents.llm_factory.get_llm", side_effect=RuntimeError("offline")):
+            fallback = extract_methodology_metadata("Plan", code, use_llm=True)
+        assert fallback == heur
+
+    def test_finalize_persists_structured_methodology_and_reuse_mode(self, mock_app_and_state, tmp_path):
+        """finalize_run writes structured methodology and reuse_mode into run_memory.json."""
+        from src.web.finalize import extract_methodology_metadata
+
+        app, state = mock_app_and_state
+        state["reuse_mode"] = "strict_replicate"
+        state["executed_code_blocks"] = [
+            {"code": "import mne\nraw.filter(1.0, 30.0)", "logs": "ok", "error": False, "iteration": 1}
+        ]
+        result = finalize_run(
+            app,
+            {"configurable": {"thread_id": "test_run_method_016"}},
+            "test_run_method_016",
+            "Replicate filter",
+            output_base_dir=str(tmp_path),
+        )
+        with open(result["memory_path"], "r", encoding="utf-8") as f:
+            mem = json.load(f)
+        assert mem["reuse_mode"] == "strict_replicate"
+        assert mem["methodology"]["preprocessing"]["bandpass_hz"] == [1.0, 30.0]
+        assert result["methodology"]["preprocessing"]["bandpass_hz"] == [1.0, 30.0]
+
+        # Verify variable-based set_montage, psd_array_welch, and list fmin/fmax edge cases
+        edge_code = [
+            "montage = mne.channels.make_standard_montage('standard_1020')\n"
+            "raw.set_montage(montage, on_missing='ignore')\n"
+            "psds, freqs = mne.time_frequency.psd_array_welch(data, sfreq=250.0, fmin=1.0, fmax=35.0, n_fft=512)\n"
+            "con = mne_connectivity.spectral_connectivity_epochs(epochs, method='wpli', fmin=[8.0], fmax=[12.0])\n"
+        ]
+        edge_method = extract_methodology_metadata("Edge case check", edge_code, use_llm=False)
+        assert edge_method["preprocessing"]["montage"] == "standard_1020"
+        assert edge_method["spectral"] == {"method": "welch", "fmin_hz": 1.0, "fmax_hz": 35.0, "n_fft": 512}
+        assert edge_method["connectivity"]["method"] == "wpli"
+        assert edge_method["connectivity"]["fmin_hz"] == 8.0
+        assert edge_method["connectivity"]["fmax_hz"] == 12.0
+
+
 

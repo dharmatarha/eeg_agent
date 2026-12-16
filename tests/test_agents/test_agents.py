@@ -195,3 +195,57 @@ def test_critic_truncates_oversized_logs_and_code(mock_get_llm):
     assert "truncated" in text
     assert len(text) <= MAX_CRITIC_CODE_CHARS + MAX_CRITIC_LOGS_CHARS + 2000
 
+
+@patch("src.agents.critic.get_llm")
+@patch("src.agents.executor.create_agent")
+@patch("src.agents.executor.get_llm")
+@patch("src.agents.planner.create_agent")
+@patch("src.agents.planner.get_llm")
+def test_agents_include_discovery_and_reuse_adaptation_prompts(
+    mock_planner_llm,
+    mock_planner_create,
+    mock_exec_llm,
+    mock_exec_create,
+    mock_critic_llm,
+):
+    from src.tools.reference_run_reader import search_past_runs
+
+    mock_planner_llm.return_value = MagicMock()
+    mock_exec_llm.return_value = MagicMock()
+    mock_critic = MagicMock()
+    mock_critic.invoke.return_value = MagicMock(content="APPROVE")
+    mock_critic_llm.return_value = mock_critic
+
+    get_planner_agent(thread_id="run_reuse_1")
+    planner_tools = mock_planner_create.call_args.args[1]
+    assert search_past_runs in planner_tools
+    planner_prompt = mock_planner_create.call_args.kwargs["system_prompt"]
+    assert "search_past_runs" in planner_prompt
+    assert "Reference Methodology Reuse & Adaptation" in planner_prompt
+    assert "strict_replicate" in planner_prompt
+
+    get_executor_agent(thread_id="run_reuse_1")
+    exec_prompt = mock_exec_create.call_args.kwargs["system_prompt"]
+    assert "Reference Methodology Reuse & Adaptation" in exec_prompt
+    assert "analysis_pipeline.py" in exec_prompt
+
+    critic_fn = get_critic_agent(thread_id="run_reuse_1")
+    critic_fn({
+        "execution_logs": "ok",
+        "generated_plots": [],
+        "reuse_mode": "strict_replicate",
+        "reference_run": {
+            "thread_id": "ref_abc",
+            "name": "alpha-ref",
+            "methodology": {"spectral": {"method": "welch"}},
+            "raw_metadata": {"huge_secret_channels": ["X" * 10000]},
+        },
+    })
+    critic_sys = mock_critic.invoke.call_args[0][0][0].content
+    critic_human = mock_critic.invoke.call_args[0][0][1].content[0]["text"]
+    assert "Reference Methodology Reuse & Adaptation" in critic_sys
+    assert "Reuse Mode: strict_replicate" in critic_human
+    assert "alpha-ref" in critic_human
+    assert "huge_secret_channels" not in critic_human
+
+

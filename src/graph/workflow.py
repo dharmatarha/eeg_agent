@@ -4,6 +4,10 @@ from src.graph.state import AgentState
 from src.agents.planner import get_planner_agent
 from src.agents.executor import get_executor_agent
 from src.agents.critic import get_critic_agent
+from src.tools.reference_run_reader import (
+    format_reference_run_for_prompt,
+    load_confined_reference_memory,
+)
 from src.utils.llm_output import normalize_llm_text, parse_critic_verdict
 import base64
 import json
@@ -175,15 +179,36 @@ def _get_sandbox_runtime_info(cache_only: bool = False) -> dict | None:
     return None
 
 
-def _format_reference_run_for_prompt(ref_run, max_chars: int = 8000) -> str:
-    """Serialize `reference_run` cleanly while bounding prompt token growth."""
-    try:
-        ref_str = json.dumps(ref_run, indent=2)
-    except TypeError:
-        ref_str = str(ref_run)
-    if len(ref_str) > max_chars:
-        return ref_str[:max_chars] + "\n... [truncated]"
-    return ref_str
+_format_reference_run_for_prompt = format_reference_run_for_prompt
+
+
+def _extract_discovered_reference_ids(messages) -> list[str]:
+    """Collect unique valid `reference_thread_id` values read via `read_reference_run_file`."""
+    discovered: list[str] = []
+    seen: set[str] = set()
+    tool_calls = {}
+    for msg in messages or []:
+        if getattr(msg, "type", None) == "ai" and getattr(msg, "tool_calls", None):
+            for tc in msg.tool_calls:
+                if tc.get("id"):
+                    tool_calls[tc["id"]] = tc
+        elif getattr(msg, "type", None) == "tool":
+            call_id = getattr(msg, "tool_call_id", None)
+            tc = tool_calls.get(call_id)
+            tool_name = getattr(msg, "name", "") or (tc.get("name", "") if tc else "")
+            if tool_name != "read_reference_run_file":
+                continue
+            try:
+                parsed = json.loads(msg.content) if isinstance(msg.content, str) else msg.content
+            except Exception:
+                continue
+            if not isinstance(parsed, dict) or parsed.get("error"):
+                continue
+            ref_id = parsed.get("reference_thread_id")
+            if isinstance(ref_id, str) and ref_id.strip() and ref_id.strip() not in seen:
+                seen.add(ref_id.strip())
+                discovered.append(ref_id.strip())
+    return discovered
 
 
 def planner_node(state: AgentState, config=None):
@@ -197,9 +222,14 @@ def planner_node(state: AgentState, config=None):
     )
     
     prompt = ""
+    reuse_mode = state.get("reuse_mode") or "adapt_to_dataset"
     ref_run = state.get("reference_run")
     if ref_run:
-        prompt += f"REFERENCE RUN MEMORY (use for consistency/parameters if compatible):\n{_format_reference_run_for_prompt(ref_run)}\n\n"
+        prompt += (
+            f"REFERENCE RUN MEMORY (use for consistency/parameters if compatible):\n"
+            f"{_format_reference_run_for_prompt(ref_run)}\n"
+            f"REUSE MODE: {reuse_mode}\n\n"
+        )
 
     raw_meta = (state.get("raw_metadata") or "").strip()
     if raw_meta and raw_meta != "{}":
@@ -285,12 +315,21 @@ def planner_node(state: AgentState, config=None):
     rag_history = []
     if result and "messages" in result:
         rag_history, _ = extract_tool_trace(result["messages"])
-        
-    return {
+
+    output_state = {
         "analysis_plan": normalize_content(final_message),
         "rag_history": rag_history,
         "planner_feedback": ""
     }
+    if not ref_run and result and "messages" in result:
+        for discovered_id in _extract_discovered_reference_ids(result["messages"]):
+            discovered_memory = load_confined_reference_memory(discovered_id)
+            if discovered_memory:
+                logger.info("Planner Node: Promoted discovered reference run %s into AgentState.", discovered_id)
+                output_state["reference_run"] = discovered_memory
+                break
+
+    return output_state
 
 
 _ALLOWED_SWEPT_PLOT_EXTS = {".png", ".jpg", ".jpeg", ".webp"}
@@ -342,9 +381,13 @@ def executor_node(state: AgentState, config=None):
     )
     
     prompt = ""
+    reuse_mode = state.get("reuse_mode") or "adapt_to_dataset"
     ref_run = state.get("reference_run")
     if ref_run:
-        prompt += f"REFERENCE RUN MEMORY:\n{_format_reference_run_for_prompt(ref_run)}\n\n"
+        prompt += (
+            f"REFERENCE RUN MEMORY:\n{_format_reference_run_for_prompt(ref_run)}\n"
+            f"REUSE MODE: {reuse_mode}\n\n"
+        )
         
     prompt += f"Here is the Analysis Plan to execute:\n{state['analysis_plan']}\n\n"
     if state.get("critic_feedback"):

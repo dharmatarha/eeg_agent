@@ -172,6 +172,7 @@ def main():
         "data_path": container_data_path,
         "raw_metadata": raw_metadata,
         "reference_run": reference_run_memory,
+        "reuse_mode": "adapt_to_dataset",
         "analysis_plan": "",
         "execution_logs": [],
         "generated_plots": [],

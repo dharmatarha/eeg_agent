@@ -1,6 +1,5 @@
 import base64
 import io
-import json
 import logging
 import re
 from typing import Optional
@@ -8,6 +7,7 @@ from typing import Optional
 from langchain_core.messages import HumanMessage, SystemMessage
 from src import config
 from src.agents.llm_factory import get_llm
+from src.tools.reference_run_reader import format_reference_run_for_prompt
 from src.utils.llm_output import normalize_llm_text
 from src.utils.sandbox_env import get_allowed_library_summary, get_sandbox_limits
 
@@ -109,7 +109,7 @@ CRITICAL CHECKS:
    - Review execution logs and visual plots (e.g. ERPs, PSD, Topomaps, connectivity matrices) for poor signal quality.
    - Look for persistent ocular (eye-blinks), cardiac, or muscle artifacts, and bad channels that should have been removed or mitigated (e.g., using ICA or SSP). Compare your findings to the user's request and the planned analysis steps.
 5. **Reference Consistency Check (optional):**
-   - If a REFERENCE RUN MEMORY is provided, verify that the executed code and parameters align with the reference run as planned, and verify any necessary deviations.
+   - If a REFERENCE RUN MEMORY is provided, compare the executed code and parameters against the reference run's `methodology` and the plan's `Reference Methodology Reuse & Adaptation` table. Flag and reject unexplained methodological drift (such as altered filter bounds, reference schemes, frequency bands, or connectivity metrics when `Verbatim` parity was planned or `strict_replicate` is active), while verifying that any approved dataset adaptations are sound.
 
 VERDICT RULES:
 - If any critical checks fail, or if artifacts/errors persist in the logs or plots, you MUST start your response with the word 'REJECT' followed by detailed, actionable feedback.
@@ -155,13 +155,9 @@ VERDICT RULES:
             bounded_plan = _truncate_head_tail(analysis_plan, MAX_CRITIC_PLAN_CHARS, "analysis plan")
             context_parts.append(f"Analysis Plan:\n{bounded_plan}")
         if reference_run:
-            try:
-                ref_str = json.dumps(reference_run, indent=2)
-            except TypeError:
-                ref_str = str(reference_run)
-            if len(ref_str) > 6000:
-                ref_str = ref_str[:6000] + "\n... [truncated]"
-            context_parts.append(f"Reference Run Memory:\n{ref_str}")
+            ref_str = format_reference_run_for_prompt(reference_run, max_chars=6000)
+            reuse_mode = state.get("reuse_mode") or "adapt_to_dataset"
+            context_parts.append(f"Reference Run Memory:\nReuse Mode: {reuse_mode}\n{ref_str}")
         if code_str:
             bounded_code = _truncate_head_tail(code_str, MAX_CRITIC_CODE_CHARS, "executed code")
             context_parts.append(f"Executed Code:\n{bounded_code}")

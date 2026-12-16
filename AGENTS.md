@@ -50,7 +50,7 @@ The system delegates specialized tasks to three primary agents, each configured 
 
 ## 2. Agent Tools
 
-The agents interact with the environment and external knowledge bases using seven specialized tools:
+The agents interact with the environment and external knowledge bases using eight specialized tools:
 
 1. **`metadata_extractor` (`src/tools/metadata_extractor.py`)**: A fast utility that peeks into raw EEG file headers (supporting `.fif`, `.set`, `.edf`, `.bdf`, `.vhdr`) to extract critical dimensions, classify channel types (EEG vs EOG vs Stimulus), and extract bounded channel names (`ch_names[:64]`, `ch_names_truncated`), normalized events/annotations (`[:50]`, `annotations_truncated`), and digital triggers (`[:50]`) without loading large binary arrays.
 2. **`bids_inspector` (`src/tools/bids_inspector.py`)**: A directory-scanning microservice that parses BIDS dataset formats (`dataset_description.json`, `sub-*` folders), extracts subject lists, and captures representative EEG headers.
@@ -58,7 +58,8 @@ The agents interact with the environment and external knowledge bases using seve
 4. **`dataset_explorer` (`src/tools/dataset_explorer.py`)**: A dataset utility that lists directories recursively matching patterns, reads text configuration files (READMEs, JSON/TSV sidecars) within clamped byte limits (`MAX_READ_BYTES`), and performs automatic consistency checks across files (validating matching sampling rates, channel counts, and names).
 5. **`stateful_jupyter_exec` (`src/tools/jupyter_exec.py`)**: A WebSocket client (`response_format="content_and_artifact"`) that sends code strings to a persistent Dockerized Jupyter Kernel gateway, verifying and reusing the active kernel across turns while keeping Base64 PNG plots in tool artifacts (out of LLM token context), stripping ANSI codes, discarding partial inline plots from failed cells, bypassing local proxy env vars for internal/loopback gateways, and suppressing parent LangChain callbacks on internal sandbox environment probes (`probe_sandbox_environment`).
 6. **`web_search` (`src/tools/web_search.py`)**: A web search utility powered directly by `ddgs` (DuckDuckGo) that allows the Executor agent to retrieve API documentation, function syntax, and coding examples for third-party libraries (e.g. pandas, scikit-learn, scipy) and debug sandbox errors.
-7. **`read_reference_run_file` (`src/tools/reference_run_reader.py`)**: A utility that allows the Planner and Executor agents to inspect previous reference runs' code execution scripts, final reports (bounded via `max_chars` / `MAX_REFERENCE_FILE_CHARS`, prioritizing primary findings before audit appendices), and run memories, resolving either a `thread_id` or a custom run name via `runs_index`.
+7. **`read_reference_run_file` (`src/tools/reference_run_reader.py`)**: A utility that allows the Planner and Executor agents to inspect previous reference runs' code execution scripts, final reports (bounded via `max_chars` / `MAX_REFERENCE_FILE_CHARS`, prioritizing primary findings before audit appendices), and run memories, resolving either a `thread_id` or a custom run name via `runs_index`. Paired with priority-ordered `format_reference_run_for_prompt` (keeping compact `methodology` and `artifacts` ahead of truncated prose and omitting raw channel dumps) and `load_confined_reference_memory` so discovered references automatically promote into `AgentState` (`reference_run` + `reuse_mode`) for downstream Executor and Critic turns.
+8. **`search_past_runs` (`src/tools/reference_run_reader.py`)**: Bound to Planner so free-text mentions of past analyses or partial run names can search `runs_index` (`search_runs` with bounded `limit` and summary length) and disambiguate matching runs before planning.
 
 ---
 
