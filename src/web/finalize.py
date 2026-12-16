@@ -6,12 +6,15 @@ so both the CLI entry point and the web server can generate the same
 output artifacts (final report, pipeline script, plots, run memory).
 """
 
+import ast
+import io
 import os
 import re
 import base64
 import hashlib
 import json
 import logging
+import tokenize
 from datetime import datetime
 from typing import Optional
 
@@ -360,9 +363,84 @@ def _to_float_list(raw: Optional[str]) -> Optional[list[float]]:
     return [single] if single is not None else None
 
 
+def _strip_python_comments(code: str) -> str:
+    """Remove Python `# ...` comments outside string literals, preserving code formatting."""
+    if not code:
+        return ""
+    lines = code.splitlines(keepends=True)
+    comment_spans: list[tuple[int, int]] = []
+    try:
+        for tok in tokenize.generate_tokens(io.StringIO(code).readline):
+            if tok.type == tokenize.COMMENT:
+                comment_spans.append(tok.start)
+    except (tokenize.TokenError, IndentationError):
+        # Fallback: remove full-line comments safely if tokenization fails (e.g. IPython %magic)
+        return "\n".join(
+            line for line in code.splitlines() if not line.lstrip().startswith("#")
+        )
+
+    for row, col in reversed(comment_spans):
+        idx = row - 1
+        if 0 <= idx < len(lines):
+            line = lines[idx]
+            ending = "\r\n" if line.endswith("\r\n") else ("\n" if line.endswith("\n") else "")
+            lines[idx] = line[:col] + ending
+    return "".join(lines)
+
+
+def _extract_imported_modules(code: str, pkg_map: dict[str, str]) -> list[str]:
+    """Collect canonical third-party package names imported in `code` via AST with regex fallback."""
+    imported: set[str] = set()
+    try:
+        tree = ast.parse(code)
+        for node in ast.walk(tree):
+            if isinstance(node, ast.Import):
+                for alias in node.names:
+                    top = (alias.name or "").split(".", 1)[0]
+                    if top in pkg_map:
+                        imported.add(pkg_map[top])
+            elif isinstance(node, ast.ImportFrom) and node.module:
+                top = node.module.split(".", 1)[0]
+                if top in pkg_map:
+                    imported.add(pkg_map[top])
+        return sorted(imported)
+    except SyntaxError:
+        for match in re.finditer(r"^\s*(?:import|from)\s+([^\n;#]+)", code, flags=re.MULTILINE):
+            stmt = match.group(1)
+            for item in stmt.split(","):
+                mod = item.strip().split()[0].split(".")[0] if item.strip() else ""
+                if mod in pkg_map:
+                    imported.add(pkg_map[mod])
+        return sorted(imported)
+
+
+def _to_literal_list_or_str(raw: Optional[str]):
+    """Parse quoted strings or tuple/list literals of scalars safely without eval."""
+    if not raw:
+        return None
+    stripped = raw.strip()
+    if stripped.startswith(("[", "(")) and stripped.endswith(("]", ")")):
+        items = _split_top_level_args(stripped[1:-1])
+        parsed_items = []
+        for item in items:
+            item_s = item.strip()
+            if item_s == "None":
+                parsed_items.append(None)
+                continue
+            val = _parse_scalar_token(item_s)
+            if val is None:
+                return None
+            parsed_items.append(val)
+        return parsed_items
+    parsed = _parse_scalar_token(stripped)
+    if isinstance(parsed, (str, int, float)) and not isinstance(parsed, bool):
+        return parsed
+    return None
+
+
 def _extract_methodology_heuristic(code_text: str, analysis_plan: str = "") -> dict:
     """Deterministically extract structured EEG analysis parameters from executed code and plan."""
-    code = code_text or ""
+    code = _strip_python_comments(code_text or "")
     plan = analysis_plan or ""
 
     preprocessing: dict = {
@@ -435,10 +513,13 @@ def _extract_methodology_heuristic(code_text: str, analysis_plan: str = "") -> d
 
     for args_str in _extract_call_args(code, r"\.set_eeg_reference"):
         pos, kw = _parse_call_kwargs(args_str)
-        ref_raw = kw.get("ref_channels") if "ref_channels" in kw else (pos[0] if pos else None)
-        if ref_raw:
-            parsed_ref = _parse_scalar_token(ref_raw)
-            preprocessing["reference"] = parsed_ref if parsed_ref is not None else ref_raw.strip()
+        if "ref_channels" in kw or pos:
+            ref_raw = kw.get("ref_channels") if "ref_channels" in kw else pos[0]
+            parsed_ref = _to_literal_list_or_str(ref_raw)
+            if parsed_ref is not None:
+                preprocessing["reference"] = parsed_ref
+        else:
+            preprocessing["reference"] = "average"
 
     for args_str in _extract_call_args(code, r"(?:\bmne\.channels\.|\b)make_standard_montage"):
         pos, kw = _parse_call_kwargs(args_str)
@@ -489,7 +570,8 @@ def _extract_methodology_heuristic(code_text: str, analysis_plan: str = "") -> d
         if tmax_val is not None:
             epoching["tmax_sec"] = tmax_val
         if "baseline" in kw:
-            epoching["baseline"] = kw["baseline"].strip()
+            parsed_bl = _to_literal_list_or_str(kw["baseline"])
+            epoching["baseline"] = parsed_bl if parsed_bl is not None else kw["baseline"].strip()
 
     for args_str in _extract_call_args(code, r"(?:\bmne\.time_frequency\.|\b)psd_array_welch"):
         _, kw = _parse_call_kwargs(args_str)
@@ -563,11 +645,7 @@ def _extract_methodology_heuristic(code_text: str, analysis_plan: str = "") -> d
         "sklearn": "scikit-learn",
         "matplotlib": "matplotlib",
     }
-    imported = set()
-    for match in re.finditer(r"^\s*(?:import|from)\s+([a-zA-Z0-9_]+)", code, flags=re.MULTILINE):
-        mod = match.group(1)
-        if mod in pkg_map:
-            imported.add(pkg_map[mod])
+    imported = _extract_imported_modules(code, pkg_map)
 
     combined_lower = (code + "\n" + plan).lower()
     if source_space["enabled"]:
@@ -591,24 +669,56 @@ def _extract_methodology_heuristic(code_text: str, analysis_plan: str = "") -> d
         "spectral": spectral,
         "connectivity": connectivity,
         "source_space": source_space,
-        "libraries": sorted(imported),
+        "libraries": imported,
+        "notes": None,
     }
 
 
 def _merge_non_null(base: dict, override: dict) -> dict:
-    """Recursively merge non-null fields from `override` onto `base`, preserving nested dict types."""
+    """Recursively merge non-null known schema fields from `override` onto `base`."""
     merged = dict(base)
     for k, v in override.items():
-        if v is None:
+        if k not in base or v is None:
             continue
         if isinstance(merged.get(k), dict):
             if isinstance(v, dict):
-                merged[k] = _merge_non_null(merged[k], v)
+                child = _merge_non_null(merged[k], v)
+                if k in ("ica", "source_space") and merged[k].get("enabled") is True and child.get("enabled") is False:
+                    child["enabled"] = True
+                merged[k] = child
             continue
-        if isinstance(merged.get(k), list) and not isinstance(v, list):
+        if isinstance(merged.get(k), list):
+            if isinstance(v, list) and (v or not merged[k]):
+                merged[k] = v
+            continue
+        if isinstance(v, str) and not v.strip() and merged.get(k) not in (None, ""):
             continue
         merged[k] = v
     return merged
+
+
+def _parse_json_object_tolerant(raw_text: str) -> Optional[dict]:
+    """Parse a JSON object from raw text, fenced blocks, or prose-wrapped output."""
+    text = (raw_text or "").strip()
+    if not text:
+        return None
+    fenced = re.search(r"```(?:json)?\s*([\s\S]*?)```", text, flags=re.IGNORECASE)
+    if fenced:
+        text = fenced.group(1).strip()
+    try:
+        parsed = json.loads(text)
+        return parsed if isinstance(parsed, dict) else None
+    except json.JSONDecodeError:
+        pass
+    decoder = json.JSONDecoder()
+    for match in re.finditer(r"\{", text):
+        try:
+            obj, _ = decoder.raw_decode(text[match.start():])
+            if isinstance(obj, dict):
+                return obj
+        except json.JSONDecodeError:
+            continue
+    return None
 
 
 def extract_methodology_metadata(
@@ -643,10 +753,7 @@ def extract_methodology_metadata(
         )
         response = llm.invoke([HumanMessage(content=prompt)])
         raw_text = normalize_llm_text(getattr(response, "content", response))
-        fenced = re.search(r"```(?:json)?\s*([\s\S]*?)```", raw_text, flags=re.IGNORECASE)
-        if fenced:
-            raw_text = fenced.group(1).strip()
-        parsed = json.loads(raw_text)
+        parsed = _parse_json_object_tolerant(raw_text)
         if isinstance(parsed, dict):
             merged = _merge_non_null(baseline, parsed)
             merged["schema_version"] = METHODOLOGY_SCHEMA_VERSION

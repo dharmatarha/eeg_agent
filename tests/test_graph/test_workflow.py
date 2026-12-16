@@ -669,5 +669,64 @@ def test_planner_node_promotes_discovered_reference_run_and_forwards_reuse_mode(
     assert "ds004408-alpha-v1" in exec_prompt
 
 
+@patch("src.graph.workflow.load_confined_reference_memory")
+@patch("src.graph.workflow.get_planner_agent")
+def test_planner_node_guards_self_ref_forwards_strict_mode_without_ref_and_switches_on_revision(
+    mock_get_planner, mock_load_ref
+):
+    from langchain_core.messages import AIMessage, ToolMessage
+    from src.graph.workflow import planner_node
+
+    plan_text = "## Reference Methodology Reuse & Adaptation\n" + ("Detailed valid analysis plan step description. " * 4)
+
+    # 1. Self-reference is ignored; strict_replicate mode forwarded even when ref starts None
+    self_resp = ToolMessage(
+        content=json.dumps({"filename": "analysis_pipeline.py", "reference_thread_id": "run_self", "content": "x"}),
+        name="read_reference_run_file",
+        tool_call_id="tc_self",
+    )
+    mock_planner = MagicMock()
+    mock_planner.invoke.return_value = {"messages": [self_resp, AIMessage(content=plan_text)]}
+    mock_get_planner.return_value = mock_planner
+
+    out1 = planner_node(
+        {
+            "user_directive": "Run strictly",
+            "data_path": "/mnt/data/ds004408",
+            "raw_metadata": "{}",
+            "reuse_mode": "strict_replicate",
+        },
+        config={"configurable": {"thread_id": "run_self"}},
+    )
+    mock_load_ref.assert_not_called()
+    assert "reference_run" not in out1
+    assert "REUSE MODE: strict_replicate" in mock_planner.invoke.call_args.args[0]["messages"][0].content
+
+    # 2. During HITL revision, switching to another reference run updates output_state['reference_run']
+    new_mem = {"thread_id": "run_new_ref", "name": "new-ref", "methodology": {"paradigm": "spectral"}}
+    mock_load_ref.return_value = new_mem
+    switch_resp = ToolMessage(
+        content=[{"type": "text", "text": json.dumps({"reference_thread_id": "run_new_ref", "content": "y"})}],
+        name="read_reference_run_file",
+        tool_call_id="tc_switch",
+    )
+    mock_planner.invoke.return_value = {"messages": [switch_resp, AIMessage(content=plan_text)]}
+
+    out2 = planner_node(
+        {
+            "user_directive": "Run",
+            "data_path": "/mnt/data/ds004408",
+            "raw_metadata": "{}",
+            "reference_run": {"thread_id": "run_old_ref", "name": "old-ref"},
+            "analysis_plan": "Old plan",
+            "planner_feedback": "Switch to new-ref instead",
+        },
+        config={"configurable": {"thread_id": "run_self"}},
+    )
+    mock_load_ref.assert_called_once_with("run_new_ref")
+    assert out2["reference_run"] == new_mem
+
+
+
 
 

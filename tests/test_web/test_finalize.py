@@ -533,5 +533,49 @@ class TestFinalizeRun:
         assert edge_method["connectivity"]["fmin_hz"] == 8.0
         assert edge_method["connectivity"]["fmax_hz"] == 12.0
 
+    def test_extract_methodology_ignores_comments_parses_multi_imports_and_resists_llm_corruption(self):
+        """Commented calls don't pollute params, multi-imports work, and prose/empty LLM outputs preserve baseline."""
+        from src.web.finalize import extract_methodology_metadata
+
+        code = [
+            "import numpy as np, pandas as pd\n"
+            "from mne.preprocessing import ICA\n"
+            "# don't run raw.filter(1.0, 100.0) or raw.set_montage('bad_montage')\n"
+            "raw.filter(0.5, 30.0)\n"
+            "raw.set_montage('easycap-M1')\n"
+            "raw.set_eeg_reference()\n"
+            "epochs = mne.Epochs(raw, events, tmin=-0.2, tmax=0.8, baseline=(None, 0))\n"
+            "ica = ICA(n_components=20, method='fastica')\n"
+        ]
+        heur = extract_methodology_metadata("ERP analysis", code, use_llm=False)
+        assert heur["preprocessing"]["bandpass_hz"] == [0.5, 30.0]
+        assert heur["preprocessing"]["montage"] == "easycap-M1"
+        assert heur["preprocessing"]["reference"] == "average"
+        assert heur["preprocessing"]["ica"]["enabled"] is True
+        assert heur["preprocessing"]["ica"]["n_components"] == 20
+        assert heur["epoching"]["mode"] == "event_locked"
+        assert heur["epoching"]["tmin_sec"] == -0.2
+        assert heur["epoching"]["tmax_sec"] == 0.8
+        assert heur["epoching"]["baseline"] == [None, 0]
+        assert set(["mne", "numpy", "pandas"]).issubset(set(heur["libraries"]))
+
+        # LLM prose-wrapped JSON with hallucinated key, empty montage string, empty libraries, and false ica.enabled
+        mock_llm = MagicMock()
+        mock_llm.invoke.return_value = MagicMock(
+            content=(
+                "Here is the extracted JSON:\n"
+                '{"unexpected_key": 123, "preprocessing": {"montage": "  ", "ica": {"enabled": false}}, '
+                '"libraries": [], "notes": "ERP pipeline"}'
+            )
+        )
+        with patch("src.agents.llm_factory.get_llm", return_value=mock_llm):
+            merged = extract_methodology_metadata("ERP", code, use_llm=True)
+        assert "unexpected_key" not in merged
+        assert merged["preprocessing"]["montage"] == "easycap-M1"
+        assert merged["preprocessing"]["ica"]["enabled"] is True
+        assert set(["mne", "numpy", "pandas"]).issubset(set(merged["libraries"]))
+        assert merged["notes"] == "ERP pipeline"
+
+
 
 

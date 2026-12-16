@@ -198,8 +198,14 @@ def _extract_discovered_reference_ids(messages) -> list[str]:
             tool_name = getattr(msg, "name", "") or (tc.get("name", "") if tc else "")
             if tool_name != "read_reference_run_file":
                 continue
+            raw_content = getattr(msg, "content", None)
+            if isinstance(raw_content, list):
+                raw_content = "".join(
+                    str(part.get("text", "")) if isinstance(part, dict) else str(part)
+                    for part in raw_content
+                )
             try:
-                parsed = json.loads(msg.content) if isinstance(msg.content, str) else msg.content
+                parsed = json.loads(raw_content) if isinstance(raw_content, str) else raw_content
             except Exception:
                 continue
             if not isinstance(parsed, dict) or parsed.get("error"):
@@ -230,6 +236,8 @@ def planner_node(state: AgentState, config=None):
             f"{_format_reference_run_for_prompt(ref_run)}\n"
             f"REUSE MODE: {reuse_mode}\n\n"
         )
+    elif reuse_mode != "adapt_to_dataset":
+        prompt += f"REUSE MODE: {reuse_mode}\n\n"
 
     raw_meta = (state.get("raw_metadata") or "").strip()
     if raw_meta and raw_meta != "{}":
@@ -321,13 +329,32 @@ def planner_node(state: AgentState, config=None):
         "rag_history": rag_history,
         "planner_feedback": ""
     }
-    if not ref_run and result and "messages" in result:
-        for discovered_id in _extract_discovered_reference_ids(result["messages"]):
-            discovered_memory = load_confined_reference_memory(discovered_id)
-            if discovered_memory:
-                logger.info("Planner Node: Promoted discovered reference run %s into AgentState.", discovered_id)
-                output_state["reference_run"] = discovered_memory
-                break
+    if result and "messages" in result:
+        current_ref_id = ref_run.get("thread_id") if isinstance(ref_run, dict) else None
+        discovered_ids = [
+            did
+            for did in _extract_discovered_reference_ids(result["messages"])
+            if did != thread_id
+        ]
+        if not ref_run:
+            for discovered_id in discovered_ids:
+                discovered_memory = load_confined_reference_memory(discovered_id)
+                if discovered_memory:
+                    logger.info("Planner Node: Promoted discovered reference run %s into AgentState.", discovered_id)
+                    output_state["reference_run"] = discovered_memory
+                    break
+        elif planner_feedback:
+            # Allow HITL revision to switch to a different reference run if explicitly read
+            for discovered_id in reversed(discovered_ids):
+                if discovered_id != current_ref_id:
+                    discovered_memory = load_confined_reference_memory(discovered_id)
+                    if discovered_memory:
+                        logger.info(
+                            "Planner Node: Updated reference run to %s during plan revision.",
+                            discovered_id,
+                        )
+                        output_state["reference_run"] = discovered_memory
+                        break
 
     return output_state
 

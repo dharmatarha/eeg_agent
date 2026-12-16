@@ -242,5 +242,38 @@ def test_load_confined_reference_memory_resolves_name_and_blocks_escape(tmp_path
     assert loaded["methodology"]["paradigm"] == "ERP"
 
     assert load_confined_reference_memory("../secret", output_base_dir=str(out_dir), db_path=db_path) is None
+    assert load_confined_reference_memory("nested/subrun", output_base_dir=str(out_dir), db_path=db_path) is None
+
+
+def test_search_past_runs_null_args_and_reader_rejects_nested_subpath(tmp_path):
+    from src.tools.reference_run_reader import (
+        format_reference_run_for_prompt,
+        read_reference_run_file,
+        search_past_runs,
+    )
+
+    missing_db = str(tmp_path / "missing.sqlite")
+    with patch("src.tools.reference_run_reader._get_db_path", return_value=missing_db):
+        res = json.loads(search_past_runs.invoke({"query": None, "status": None}))
+    assert res == {"query": "", "total_matched": 0, "returned": 0, "runs": []}
+
+    nested_res = json.loads(read_reference_run_file.invoke({
+        "filename": "analysis_pipeline.py",
+        "reference_thread_id": "run_1/nested",
+    }))
+    assert "Access denied" in nested_res["error"]
+
+    formatted = format_reference_run_for_prompt({
+        "thread_id": "run_lots",
+        "analysis_plan": "   ",
+        "critic_feedback": "",
+        "artifacts": {"plots": [f"plot_{i}.png" for i in range(20)]},
+    })
+    parsed = json.loads(formatted)
+    assert "analysis_plan" not in parsed
+    assert "critic_feedback" not in parsed
+    assert len(parsed["artifacts"]["plots"]) == 13
+    assert "(+8 more plots)" in parsed["artifacts"]["plots"][-1]
+
 
 

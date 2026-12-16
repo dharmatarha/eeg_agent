@@ -571,7 +571,9 @@ def _resolve_safe_run_dir(resolved_id: str) -> str:
 
 def _load_reference_memory(ref_run_id: str) -> Optional[dict]:
     """Load run_memory.json for a previous run (accepts run_id or run name), or None if not found."""
-    resolved_id = resolve_run_id(DB_PATH, ref_run_id) or ref_run_id
+    resolved_id = (resolve_run_id(DB_PATH, ref_run_id) or ref_run_id or "").strip()
+    if not resolved_id or resolved_id in {".", ".."} or any(sep in resolved_id for sep in ("/", "\\", "\x00")):
+        return None
     output_root = os.path.realpath(os.path.abspath(OUTPUT_DIR))
     ref_dir = os.path.realpath(os.path.abspath(os.path.join(output_root, resolved_id)))
     if os.path.commonpath([output_root, ref_dir]) != output_root or ref_dir == output_root:

@@ -1,6 +1,7 @@
 import os
 import json
 import logging
+from typing import Optional
 from langchain_core.tools import tool
 from src.web.db import resolve_run_id, search_runs
 
@@ -31,6 +32,16 @@ def _truncate_text(text: str, max_chars: int) -> str:
     return text[:max_chars] + "\n... [truncated]"
 
 
+def _is_valid_single_run_id(run_id: str) -> bool:
+    """Return True if `run_id` is a single directory name without path separators or traversal segments."""
+    if not isinstance(run_id, str):
+        return False
+    stripped = run_id.strip()
+    if not stripped or stripped in {".", ".."}:
+        return False
+    return not any(sep in stripped for sep in ("/", "\\", "\x00"))
+
+
 def format_reference_run_for_prompt(ref_run, max_chars: int = 8000) -> str:
     """
     Serialize `reference_run` in priority order while bounding prompt token growth.
@@ -49,18 +60,28 @@ def format_reference_run_for_prompt(ref_run, max_chars: int = 8000) -> str:
             "user_directive",
             "summary",
             "methodology",
-            "artifacts",
         )
         for key in priority_keys:
             if key in ref_run and ref_run[key] is not None:
                 projected[key] = ref_run[key]
 
-        if "analysis_plan" in ref_run and ref_run["analysis_plan"] is not None:
-            projected["analysis_plan"] = _truncate_text(str(ref_run["analysis_plan"]), 2500)
-        if "critic_feedback" in ref_run and ref_run["critic_feedback"] is not None:
-            projected["critic_feedback"] = _truncate_text(str(ref_run["critic_feedback"]), 1500)
+        if "artifacts" in ref_run and ref_run["artifacts"] is not None:
+            art = ref_run["artifacts"]
+            if isinstance(art, dict):
+                art_copy = dict(art)
+                plots = art_copy.get("plots")
+                if isinstance(plots, list) and len(plots) > 12:
+                    art_copy["plots"] = list(plots[:12]) + [f"... (+{len(plots) - 12} more plots)"]
+                projected["artifacts"] = art_copy
+            else:
+                projected["artifacts"] = art
 
-        handled = set(priority_keys) | {"analysis_plan", "critic_feedback", "raw_metadata"}
+        for key, limit in (("analysis_plan", 2500), ("critic_feedback", 1500)):
+            val = ref_run.get(key)
+            if val is not None and str(val).strip():
+                projected[key] = _truncate_text(str(val), limit)
+
+        handled = set(priority_keys) | {"artifacts", "analysis_plan", "critic_feedback", "raw_metadata"}
         for key, val in ref_run.items():
             if key not in handled:
                 projected[key] = val
@@ -99,6 +120,11 @@ def load_confined_reference_memory(
             resolved_id = resolve_run_id(active_db, ident) or ident
     except Exception as e:
         logger.debug("Could not resolve reference run identifier '%s': %s", ident, e)
+
+    if not _is_valid_single_run_id(resolved_id):
+        logger.warning("Blocked invalid reference run identifier %r", ref_run_id)
+        return None
+    resolved_id = resolved_id.strip()
 
     output_dir = os.path.realpath(os.path.abspath(output_base_dir or _get_output_dir()))
     ref_dir = os.path.realpath(os.path.abspath(os.path.join(output_dir, resolved_id)))
@@ -162,8 +188,8 @@ def _bound_reference_content(filename: str, full_content: str, max_chars: int) -
 
 @tool
 def search_past_runs(
-    query: str = "",
-    status: str = "completed",
+    query: Optional[str] = "",
+    status: Optional[str] = "completed",
     approved_only: bool = False,
     limit: int = DEFAULT_SEARCH_RUNS_LIMIT,
 ) -> str:
@@ -173,7 +199,7 @@ def search_past_runs(
 
     Parameters:
       - query (str, optional): Space-separated keywords to match against run name, ID, directive, summary, or dataset path.
-      - status (str, optional): Optional status filter (default 'completed'; pass '' for all statuses).
+      - status (str, optional): Optional status filter (default 'completed'; pass '' or null for all statuses).
       - approved_only (bool, optional): If True, only return runs approved by the Critic QA reviewer.
       - limit (int, optional): Maximum runs to return (default 10, max 25).
     """
@@ -188,13 +214,13 @@ def search_past_runs(
     db_path = _get_db_path()
     if not os.path.exists(db_path):
         return json.dumps({
-            "query": query,
+            "query": query or "",
             "total_matched": 0,
             "returned": 0,
             "runs": [],
         }, indent=2)
 
-    q_clean = (query or "").strip() or None
+    q_clean = (query or "").strip().strip("\"'").strip() or None
     status_clean = (status or "").strip() or None
     matches = search_runs(
         db_path,
@@ -219,7 +245,7 @@ def search_past_runs(
         })
 
     return json.dumps({
-        "query": query,
+        "query": query or "",
         "total_matched": len(matches),
         "returned": len(items),
         "runs": items,
@@ -246,12 +272,15 @@ def read_reference_run_file(
         return json.dumps({"error": f"Unsupported file name: {filename}. Only 'run_memory.json', 'analysis_pipeline.py', and 'final_report.md' are supported."})
         
     db_path = _get_db_path()
-    resolved_id = reference_thread_id
+    resolved_id = (reference_thread_id or "").strip()
     try:
         if os.path.exists(db_path):
-            resolved_id = resolve_run_id(db_path, reference_thread_id) or reference_thread_id
+            resolved_id = resolve_run_id(db_path, resolved_id) or resolved_id
     except Exception as e:
         logger.debug("Could not resolve reference run identifier '%s': %s", reference_thread_id, e)
+
+    if not _is_valid_single_run_id(resolved_id):
+        return json.dumps({"error": "Access denied: Path is outside the output directory."})
 
     output_dir = os.path.realpath(os.path.abspath(_get_output_dir()))
     file_path = os.path.realpath(os.path.abspath(os.path.join(output_dir, resolved_id, filename)))
