@@ -303,6 +303,14 @@ export function RunHistory({ refreshKey = 0 }: RunHistoryProps) {
                       <span className="text-slate-300 font-medium text-xs truncate group-hover:text-indigo-300 transition-colors">
                         {run.name || run.run_id}
                       </span>
+                      {run.is_template && (
+                        <span
+                          title="Pinned Protocol Template"
+                          className="text-[10px] shrink-0 text-amber-300"
+                        >
+                          📌
+                        </span>
+                      )}
                     </div>
                     {run.name && (
                       <div className="text-[10px] font-mono text-slate-500 truncate pl-5">

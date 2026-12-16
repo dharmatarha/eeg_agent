@@ -49,6 +49,8 @@ from src.web.db import (
     update_run_status,
     update_run_name,
     update_run_summary,
+    update_run_template,
+    update_run_reference_lineage,
     resolve_run_id,
     search_runs,
     delete_run as delete_run_db,
@@ -440,6 +442,9 @@ class CreateRunRequest(BaseModel):
     reference_run_id: Optional[str] = Field(
         None, description="Thread ID or run name of a past run to use as reference"
     )
+    reference_run_ids: Optional[list[str]] = Field(
+        None, description="Optional list of up to 3 reference Thread IDs or run names"
+    )
     name: Optional[str] = Field(
         None, description="Optional human-readable name for the run"
     )
@@ -455,10 +460,13 @@ class CreateRunResponse(BaseModel):
     container_data_path: str
     is_bids: bool
     name: Optional[str] = None
+    reference_run_id: Optional[str] = None
+    reference_run_ids: list[str] = Field(default_factory=list)
 
 
 class UpdateRunRequest(BaseModel):
     name: Optional[str] = Field(None, description="New name for the run (or empty/null to clear)")
+    is_template: Optional[bool] = Field(None, description="Pin/unpin this run as a reusable protocol template")
 
 
 class HitlDecisionRequest(BaseModel):
@@ -473,6 +481,9 @@ class RunSummary(BaseModel):
     is_approved: Optional[bool] = None
     name: Optional[str] = None
     summary: Optional[str] = None
+    reference_run_id: Optional[str] = None
+    reference_run_ids: Optional[list[str]] = None
+    is_template: bool = False
 
 
 class FileTreeNode(BaseModel):
@@ -689,13 +700,19 @@ async def list_runs(
     q: Optional[str] = Query(None, description="Search query across run name, id, directive, summary, and data path"),
     status: Optional[str] = Query(None, description="Optional run status filter"),
     approved_only: bool = Query(False, description="Only return critic-approved runs"),
+    templates_only: bool = Query(False, description="Only return runs pinned as protocol templates"),
 ):
     """List and search past completed and active runs from the SQLite database."""
-    if q is None and status is None and not approved_only:
+    if q is None and status is None and not approved_only and not templates_only:
         runs = await asyncio.to_thread(list_runs_db, DB_PATH)
     else:
         runs = await asyncio.to_thread(
-            search_runs, DB_PATH, q=q, status=status, approved_only=approved_only
+            search_runs,
+            DB_PATH,
+            q=q,
+            status=status,
+            approved_only=approved_only,
+            templates_only=templates_only,
         )
     return JSONResponse(content={"runs": runs})
 
@@ -949,6 +966,18 @@ async def run_execution_loop(run_id: str):
             # Read the state after planner completes
             state_after_plan = graph_app.get_state(config)
             plan_text = state_after_plan.values.get("analysis_plan", "")
+            discovered_ref = state_after_plan.values.get("reference_run")
+            if discovered_ref:
+                ref_list = discovered_ref if isinstance(discovered_ref, list) else [discovered_ref]
+                ref_ids = [
+                    str(item.get("thread_id") or item.get("run_id")).strip()
+                    for item in ref_list
+                    if isinstance(item, dict) and (item.get("thread_id") or item.get("run_id"))
+                ]
+                if ref_ids:
+                    run["reference_run_id"] = ref_ids[0]
+                    run["reference_run_ids"] = ref_ids
+                    update_run_reference_lineage(DB_PATH, run_id, ref_ids[0], ref_ids)
 
             await broadcast_event({"type": "plan_ready", "plan": plan_text})
 
@@ -1189,6 +1218,13 @@ async def run_execution_loop(run_id: str):
         run["summary"] = result.get("summary")
         if result.get("summary"):
             update_run_summary(DB_PATH, run_id, result["summary"])
+        if result.get("reference_run_id") or result.get("reference_run_ids"):
+            update_run_reference_lineage(
+                DB_PATH,
+                run_id,
+                result.get("reference_run_id"),
+                result.get("reference_run_ids"),
+            )
 
         await broadcast_event(
             {
@@ -1326,15 +1362,45 @@ async def create_run(req: CreateRunRequest):
                 detail=f"Run name '{clean_name}' is already in use.",
             )
 
-        # Load reference run memory if provided (supports run_id or run name)
-        reference_run_memory = None
-        if req.reference_run_id:
-            reference_run_memory = _load_reference_memory(req.reference_run_id)
-            if reference_run_memory is None:
+        # Load reference run memory if provided (supports 1..3 run IDs or run names)
+        requested_refs: list[str] = []
+        if isinstance(req.reference_run_id, str) and req.reference_run_id.strip():
+            requested_refs.append(req.reference_run_id.strip())
+        for raw_ref in req.reference_run_ids or []:
+            if isinstance(raw_ref, str) and raw_ref.strip() and raw_ref.strip() not in requested_refs:
+                requested_refs.append(raw_ref.strip())
+        if len(requested_refs) > 3:
+            raise HTTPException(
+                status_code=400,
+                detail="At most 3 reference runs can be attached to a single analysis run.",
+            )
+
+        loaded_refs: list[dict] = []
+        resolved_ref_ids: list[str] = []
+        for raw_ref in requested_refs:
+            mem = _load_reference_memory(raw_ref)
+            if mem is None:
                 raise HTTPException(
                     status_code=400,
-                    detail=f"Reference run '{req.reference_run_id}' not found or has no run_memory.json.",
+                    detail=f"Reference run '{raw_ref}' not found or has no run_memory.json.",
                 )
+            loaded_refs.append(mem)
+            canonical_ref = (
+                mem.get("thread_id")
+                or mem.get("run_id")
+                or resolve_run_id(DB_PATH, raw_ref)
+                or raw_ref
+            )
+            if isinstance(canonical_ref, str) and canonical_ref.strip() and canonical_ref.strip() not in resolved_ref_ids:
+                resolved_ref_ids.append(canonical_ref.strip())
+
+        if len(loaded_refs) == 1:
+            reference_run_memory: Any = loaded_refs[0]
+        elif len(loaded_refs) > 1:
+            reference_run_memory = loaded_refs
+        else:
+            reference_run_memory = None
+        primary_ref_id = resolved_ref_ids[0] if resolved_ref_ids else None
 
         # Generate thread ID
         run_timestamp = datetime.now().strftime("%Y%m%d_%H%M%S")
@@ -1371,6 +1437,10 @@ async def create_run(req: CreateRunRequest):
             "data_path": data_path,
             "container_data_path": container_data_path,
             "is_bids": is_bids,
+            "reuse_mode": req.reuse_mode,
+            "reference_run_id": primary_ref_id,
+            "reference_run_ids": resolved_ref_ids,
+            "is_template": False,
             "initial_state": initial_state,
             "phase": RunPhase.INGEST,
             "graph_app": None,
@@ -1400,6 +1470,9 @@ async def create_run(req: CreateRunRequest):
                 is_approved=None,
                 data_path=container_data_path,
                 name=clean_name,
+                reference_run_id=primary_ref_id,
+                reference_run_ids=resolved_ref_ids,
+                is_template=False,
             )
 
             # Spawn background task
@@ -1417,31 +1490,58 @@ async def create_run(req: CreateRunRequest):
             container_data_path=container_data_path,
             is_bids=is_bids,
             name=clean_name,
+            reference_run_id=primary_ref_id,
+            reference_run_ids=resolved_ref_ids,
         )
 
 
 @app.patch("/api/runs/{run_id}")
 async def rename_run(run_id: str, req: UpdateRunRequest):
-    """Assign or update a human-readable name for a run."""
+    """Assign/update a human-readable name and/or protocol-template flag for a run."""
     resolved_id = await asyncio.to_thread(resolve_run_id, DB_PATH, run_id) or run_id
     run_record = await asyncio.to_thread(get_run_by_id, DB_PATH, resolved_id)
-    if not run_record and not (active_run and active_run["run_id"] == resolved_id):
+    is_active = bool(active_run and active_run["run_id"] == resolved_id)
+    if not run_record and not is_active:
         raise HTTPException(status_code=404, detail=f"Run '{run_id}' not found.")
 
-    clean_name = req.name.strip() if isinstance(req.name, str) and req.name.strip() else None
-    try:
-        updated = await asyncio.to_thread(update_run_name, DB_PATH, resolved_id, clean_name)
-    except ValueError as e:
-        raise HTTPException(status_code=409, detail=str(e))
+    fields_set = req.model_fields_set
+    if "name" not in fields_set and "is_template" not in fields_set:
+        raise HTTPException(status_code=400, detail="Provide 'name' and/or 'is_template' to update.")
 
-    if not updated and not (active_run and active_run["run_id"] == resolved_id):
-        raise HTTPException(status_code=404, detail=f"Run '{run_id}' not found.")
+    final_name = (run_record or {}).get("name") if run_record else (active_run.get("name") if is_active else None)
+    final_is_template = bool(
+        (run_record or {}).get("is_template")
+        if run_record
+        else (active_run.get("is_template") if is_active else False)
+    )
+    mem_updates: dict[str, Any] = {}
 
-    if active_run and active_run["run_id"] == resolved_id:
-        active_run["name"] = clean_name
+    if "name" in fields_set:
+        clean_name = req.name.strip() if isinstance(req.name, str) and req.name.strip() else None
+        try:
+            updated = await asyncio.to_thread(update_run_name, DB_PATH, resolved_id, clean_name)
+        except ValueError as e:
+            raise HTTPException(status_code=409, detail=str(e))
+        if not updated and not is_active:
+            raise HTTPException(status_code=404, detail=f"Run '{run_id}' not found.")
+        final_name = clean_name
+        mem_updates["name"] = clean_name
+        if is_active and active_run is not None:
+            active_run["name"] = clean_name
 
-    await asyncio.to_thread(_update_run_memory_fields, resolved_id, {"name": clean_name})
-    return JSONResponse(content={"run_id": resolved_id, "name": clean_name})
+    if "is_template" in fields_set and req.is_template is not None:
+        template_flag = bool(req.is_template)
+        updated_tpl = await asyncio.to_thread(update_run_template, DB_PATH, resolved_id, template_flag)
+        if not updated_tpl and not is_active:
+            raise HTTPException(status_code=404, detail=f"Run '{run_id}' not found.")
+        final_is_template = template_flag
+        mem_updates["is_template"] = template_flag
+        if is_active and active_run is not None:
+            active_run["is_template"] = template_flag
+
+    if mem_updates:
+        await asyncio.to_thread(_update_run_memory_fields, resolved_id, mem_updates)
+    return JSONResponse(content={"run_id": resolved_id, "name": final_name, "is_template": final_is_template})
 
 
 def _load_fallback_plots_from_memory(resolved_id: str, run_dir: str, memory: dict) -> list[str]:
@@ -1477,6 +1577,14 @@ def _load_fallback_plots_from_memory(resolved_id: str, run_dir: str, memory: dic
             except Exception:
                 pass
     return plots
+
+
+def _resolve_reference_run_name(ref_run_id: Optional[str]) -> Optional[str]:
+    """Look up a human-readable run name for `ref_run_id`, if indexed."""
+    if not ref_run_id:
+        return None
+    rec = get_run_by_id(DB_PATH, ref_run_id)
+    return rec.get("name") if rec else None
 
 
 def _hydrate_non_active_run_state(resolved_id: str, run_dir: str) -> Optional[dict]:
@@ -1548,11 +1656,20 @@ def _hydrate_non_active_run_state(resolved_id: str, run_dir: str) -> Optional[di
                 critic_feedback=memory.get("critic_feedback", ""),
             )
 
+        ref_id = (run_record or {}).get("reference_run_id") or memory.get("reference_run_id")
+        ref_ids = (run_record or {}).get("reference_run_ids") or memory.get("reference_run_ids") or ([ref_id] if ref_id else [])
+        is_template = bool((run_record or {}).get("is_template") or memory.get("is_template", False))
+
         return {
             "run_id": resolved_id,
             "name": run_name,
             "timestamp": (run_record or {}).get("timestamp") or memory.get("timestamp"),
             "summary": run_summary,
+            "is_template": is_template,
+            "reference_run_id": ref_id,
+            "reference_run_ids": ref_ids,
+            "reference_run_name": _resolve_reference_run_name(ref_id),
+            "reuse_mode": memory.get("reuse_mode") or state_values.get("reuse_mode") or "adapt_to_dataset",
             "phase": RunPhase.COMPLETED,
             "memory": memory,
             "state": state_values,
@@ -1613,11 +1730,18 @@ def _hydrate_non_active_run_state(resolved_id: str, run_dir: str) -> Optional[di
             plot_count=len(state_values.get("generated_plots", [])),
             critic_feedback=state_values.get("critic_feedback", ""),
         )
+        ref_id = run_record.get("reference_run_id")
+        ref_ids = run_record.get("reference_run_ids") or ([ref_id] if ref_id else [])
         return {
             "run_id": resolved_id,
             "name": run_record.get("name"),
             "timestamp": run_record.get("timestamp"),
             "summary": run_summary,
+            "is_template": bool(run_record.get("is_template", False)),
+            "reference_run_id": ref_id,
+            "reference_run_ids": ref_ids,
+            "reference_run_name": _resolve_reference_run_name(ref_id),
+            "reuse_mode": state_values.get("reuse_mode") or "adapt_to_dataset",
             "phase": "failed",
             "state": state_values,
             "interrupted": interrupted,
@@ -1637,11 +1761,19 @@ async def get_run_state(run_id: str):
 
     # Check active run first
     if active_run and active_run["run_id"] == resolved_id:
+        ref_id = active_run.get("reference_run_id")
+        ref_ids = active_run.get("reference_run_ids") or ([ref_id] if ref_id else [])
+        ref_name = await asyncio.to_thread(_resolve_reference_run_name, ref_id) if ref_id else None
         result = {
             "run_id": resolved_id,
             "name": active_run.get("name"),
             "timestamp": active_run.get("timestamp"),
             "summary": active_run.get("summary"),
+            "is_template": bool(active_run.get("is_template", False)),
+            "reference_run_id": ref_id,
+            "reference_run_ids": ref_ids,
+            "reference_run_name": ref_name,
+            "reuse_mode": active_run.get("reuse_mode") or "adapt_to_dataset",
             "phase": active_run["phase"],
             "state": {
                 "user_directive": active_run.get("directive", ""),
@@ -1678,6 +1810,58 @@ async def get_run_state(run_id: str):
         return JSONResponse(content=payload)
 
     raise HTTPException(status_code=404, detail=f"Run '{run_id}' not found.")
+
+
+def _read_run_memory_preview_sync(resolved_id: str, run_dir: str) -> Optional[dict]:
+    """Load sanitized run_memory preview metadata synchronously on a worker thread."""
+    run_record = get_run_by_id(DB_PATH, resolved_id)
+    memory_path = os.path.join(run_dir, "run_memory.json")
+    memory: dict[str, Any] = {}
+    if os.path.exists(memory_path):
+        try:
+            with open(memory_path, "r", encoding="utf-8") as f:
+                loaded = json.load(f)
+                if isinstance(loaded, dict):
+                    memory = loaded
+        except Exception as e:
+            logger.warning("Failed to read run_memory.json for %s: %s", resolved_id, e)
+
+    if not memory and not run_record:
+        return None
+
+    ref_id = (run_record or {}).get("reference_run_id") or memory.get("reference_run_id")
+    ref_ids = (run_record or {}).get("reference_run_ids") or memory.get("reference_run_ids") or ([ref_id] if ref_id else [])
+    is_approved = (run_record or {}).get("is_approved")
+    if is_approved is None:
+        is_approved = memory.get("is_approved")
+
+    return {
+        "run_id": resolved_id,
+        "name": (run_record or {}).get("name") or memory.get("name"),
+        "timestamp": (run_record or {}).get("timestamp") or memory.get("timestamp"),
+        "data_path": memory.get("data_path") or (run_record or {}).get("data_path"),
+        "status": (run_record or {}).get("status") or "completed",
+        "is_approved": is_approved,
+        "is_template": bool((run_record or {}).get("is_template") or memory.get("is_template", False)),
+        "summary": (run_record or {}).get("summary") or memory.get("summary"),
+        "directive": memory.get("user_directive") or (run_record or {}).get("directive"),
+        "reuse_mode": memory.get("reuse_mode") or "adapt_to_dataset",
+        "reference_run_id": ref_id,
+        "reference_run_ids": ref_ids,
+        "methodology": memory.get("methodology"),
+        "artifacts": memory.get("artifacts"),
+    }
+
+
+@app.get("/api/runs/{run_id}/memory")
+async def get_run_memory(run_id: str):
+    """Return compact methodology & artifact preview metadata for a run (accepts ID or name)."""
+    resolved_id = await asyncio.to_thread(resolve_run_id, DB_PATH, run_id) or run_id
+    run_dir = _resolve_safe_run_dir(resolved_id)
+    payload = await asyncio.to_thread(_read_run_memory_preview_sync, resolved_id, run_dir)
+    if payload is None:
+        raise HTTPException(status_code=404, detail=f"Run '{run_id}' memory not found.")
+    return JSONResponse(content=payload)
 
 
 @app.post("/api/runs/{run_id}/summary")

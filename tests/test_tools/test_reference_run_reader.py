@@ -276,4 +276,33 @@ def test_search_past_runs_null_args_and_reader_rejects_nested_subpath(tmp_path):
     assert "(+8 more plots)" in parsed["artifacts"]["plots"][-1]
 
 
+def test_multi_reference_formatting_and_templates_only_search(tmp_path):
+    from src.tools.reference_run_reader import format_reference_run_for_prompt, search_past_runs
+    from src.web.db import init_db, insert_run
+
+    formatted = format_reference_run_for_prompt(
+        [
+            {"thread_id": "run_1", "name": "preproc", "methodology": {"paradigm": "spectral"}, "raw_metadata": {"big": "Z" * 10000}},
+            {"thread_id": "run_2", "name": "conn", "methodology": {"paradigm": "connectivity"}, "raw_metadata": {"big": "Y" * 10000}},
+        ],
+        max_chars=5000,
+    )
+    items = json.loads(formatted)
+    assert isinstance(items, list) and len(items) == 2
+    assert items[0]["thread_id"] == "run_1"
+    assert items[1]["thread_id"] == "run_2"
+    assert "raw_metadata" not in formatted
+
+    db_path = str(tmp_path / "tpl.sqlite")
+    init_db(db_path)
+    insert_run(db_path, "r_tpl", "2026-12-16T08:00:00", "Template", "completed", True, "/mnt/data/a.fif", name="tpl-run", is_template=True)
+    insert_run(db_path, "r_reg", "2026-12-16T09:00:00", "Regular", "completed", True, "/mnt/data/b.fif", name="reg-run", is_template=False)
+
+    with patch("src.tools.reference_run_reader._get_db_path", return_value=db_path):
+        res = json.loads(search_past_runs.invoke({"templates_only": True}))
+    assert [r["run_id"] for r in res["runs"]] == ["r_tpl"]
+    assert res["runs"][0]["is_template"] is True
+
+
+
 

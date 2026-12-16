@@ -969,6 +969,26 @@ def finalize_run(
 
     # --- Save structured run memory ---
     memory_path = os.path.join(output_dir, "run_memory.json")
+    raw_ref = state_data.get("reference_run")
+    ref_items = raw_ref if isinstance(raw_ref, list) else ([raw_ref] if isinstance(raw_ref, dict) else [])
+    reference_run_ids: list[str] = []
+    for item in ref_items:
+        if isinstance(item, dict):
+            tid = item.get("thread_id") or item.get("run_id")
+            if isinstance(tid, str) and tid.strip() and tid.strip() not in reference_run_ids:
+                reference_run_ids.append(tid.strip())
+    reference_run_id = reference_run_ids[0] if reference_run_ids else None
+
+    existing_template_flag = False
+    if os.path.exists(memory_path):
+        try:
+            with open(memory_path, "r", encoding="utf-8") as f_prev:
+                prev_mem = json.load(f_prev)
+                if isinstance(prev_mem, dict):
+                    existing_template_flag = bool(prev_mem.get("is_template", False))
+        except Exception:
+            pass
+
     try:
         try:
             raw_meta_parsed = json.loads(state_data.get("raw_metadata", "{}"))
@@ -981,6 +1001,9 @@ def finalize_run(
             "name": clean_name,
             "summary": summary,
             "reuse_mode": state_data.get("reuse_mode") or "adapt_to_dataset",
+            "reference_run_id": reference_run_id,
+            "reference_run_ids": reference_run_ids,
+            "is_template": existing_template_flag,
             "methodology": methodology,
             "timestamp": datetime.now().isoformat(),
             "user_directive": directive,
@@ -1017,5 +1040,7 @@ def finalize_run(
         "name": clean_name,
         "summary": summary,
         "methodology": methodology,
+        "reference_run_id": reference_run_id,
+        "reference_run_ids": reference_run_ids,
         "is_approved": state_data.get("is_approved", False),
     }

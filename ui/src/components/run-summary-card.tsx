@@ -14,8 +14,10 @@ import {
   Terminal,
   GitBranch,
   RefreshCw,
+  Pin,
 } from "lucide-react";
-import { regenerateRunSummary } from "@/lib/api";
+import { regenerateRunSummary, updateRunMetadata } from "@/lib/api";
+import type { ReuseMode } from "@/lib/types";
 
 interface RunSummaryCardProps {
   runId: string;
@@ -28,7 +30,13 @@ interface RunSummaryCardProps {
   timestamp: string | null;
   codeCount: number;
   plotCount: number;
+  isTemplate?: boolean;
+  referenceRunId?: string | null;
+  referenceRunIds?: string[];
+  referenceRunName?: string | null;
+  reuseMode?: ReuseMode;
   onSummaryUpdated: (summary: string) => void;
+  onTemplateUpdated?: (isTemplate: boolean) => void;
   onSelectTab: (tab: "summary" | "chat" | "code" | "plots" | "report") => void;
 }
 
@@ -43,11 +51,31 @@ export function RunSummaryCard({
   timestamp,
   codeCount,
   plotCount,
+  isTemplate = false,
+  referenceRunId = null,
+  referenceRunIds = [],
+  referenceRunName = null,
+  reuseMode = "adapt_to_dataset",
   onSummaryUpdated,
+  onTemplateUpdated,
   onSelectTab,
 }: RunSummaryCardProps) {
   const [regenerating, setRegenerating] = useState(false);
+  const [togglingTemplate, setTogglingTemplate] = useState(false);
   const [error, setError] = useState<string | null>(null);
+
+  const handleToggleTemplate = async () => {
+    setTogglingTemplate(true);
+    setError(null);
+    try {
+      const res = await updateRunMetadata(runId, { is_template: !isTemplate });
+      onTemplateUpdated?.(res.is_template);
+    } catch (e) {
+      setError(e instanceof Error ? e.message : "Failed to update template status");
+    } finally {
+      setTogglingTemplate(false);
+    }
+  };
 
   const handleRegenerate = async () => {
     setRegenerating(true);
@@ -94,17 +122,32 @@ export function RunSummaryCard({
           </div>
 
           {phase === "completed" && (
-            <button
-              type="button"
-              onClick={handleRegenerate}
-              disabled={regenerating}
-              className="flex items-center gap-1.5 text-xs px-3 py-1.5 rounded-lg bg-white/5 hover:bg-white/10 text-slate-300 border border-white/10 transition-colors disabled:opacity-50 cursor-pointer shrink-0"
-            >
-              <RefreshCw
-                className={`w-3.5 h-3.5 ${regenerating ? "animate-spin" : ""}`}
-              />
-              {regenerating ? "Generating..." : "Regenerate Summary"}
-            </button>
+            <div className="flex items-center gap-2 shrink-0">
+              <button
+                type="button"
+                onClick={handleToggleTemplate}
+                disabled={togglingTemplate}
+                className={`flex items-center gap-1.5 text-xs px-3 py-1.5 rounded-lg border transition-colors disabled:opacity-50 cursor-pointer ${
+                  isTemplate
+                    ? "bg-amber-500/20 text-amber-200 border-amber-500/40 hover:bg-amber-500/30"
+                    : "bg-white/5 hover:bg-white/10 text-slate-300 border-white/10"
+                }`}
+              >
+                <Pin className="w-3.5 h-3.5" />
+                {isTemplate ? "Pinned Template" : "Pin as Template"}
+              </button>
+              <button
+                type="button"
+                onClick={handleRegenerate}
+                disabled={regenerating}
+                className="flex items-center gap-1.5 text-xs px-3 py-1.5 rounded-lg bg-white/5 hover:bg-white/10 text-slate-300 border border-white/10 transition-colors disabled:opacity-50 cursor-pointer shrink-0"
+              >
+                <RefreshCw
+                  className={`w-3.5 h-3.5 ${regenerating ? "animate-spin" : ""}`}
+                />
+                {regenerating ? "Generating..." : "Regenerate Summary"}
+              </button>
+            </div>
           )}
         </div>
 
@@ -141,6 +184,29 @@ export function RunSummaryCard({
               </div>
             </div>
           </div>
+
+          {referenceRunId && (
+            <div className="rounded-lg border border-indigo-500/20 bg-indigo-500/10 px-3.5 py-2.5 flex flex-wrap items-center justify-between gap-2 text-xs">
+              <div className="flex items-center gap-2 min-w-0">
+                <GitBranch className="w-3.5 h-3.5 text-indigo-300 shrink-0" />
+                <span className="text-slate-400">Derived from:</span>
+                <Link
+                  href={`/run/${encodeURIComponent(referenceRunId)}`}
+                  className="font-medium text-indigo-300 hover:text-indigo-200 underline underline-offset-2 truncate"
+                >
+                  {referenceRunName || referenceRunId}
+                </Link>
+                {referenceRunIds.length > 1 && (
+                  <span className="text-[11px] text-indigo-300/80">
+                    +{referenceRunIds.length - 1} more reference(s)
+                  </span>
+                )}
+              </div>
+              <span className="text-[10px] font-mono uppercase tracking-wider px-2 py-0.5 rounded bg-indigo-500/20 text-indigo-200 border border-indigo-500/30">
+                {reuseMode === "strict_replicate" ? "Strict Replication" : "Adapted"}
+              </span>
+            </div>
+          )}
 
           {directive && (
             <div>

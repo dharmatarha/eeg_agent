@@ -103,6 +103,74 @@ export interface BrowseResponse {
   tree: FileTreeNode[];
 }
 
+export type ReuseMode = "adapt_to_dataset" | "strict_replicate";
+
+export interface MethodologySummary {
+  schema_version?: number;
+  paradigm?: string | null;
+  preprocessing?: {
+    resample_hz?: number | null;
+    bandpass_hz?: Array<number | null> | null;
+    fir_design?: string | null;
+    notch_hz?: number[] | null;
+    reference?: string | string[] | null;
+    montage?: string | null;
+    bad_channels_handling?: string | null;
+    ica?: {
+      enabled?: boolean;
+      method?: string | null;
+      n_components?: number | null;
+    };
+  };
+  epoching?: {
+    mode?: string | null;
+    duration_sec?: number | null;
+    tmin_sec?: number | null;
+    tmax_sec?: number | null;
+  };
+  spectral?: {
+    method?: string | null;
+    fmin_hz?: number | null;
+    fmax_hz?: number | null;
+    n_fft?: number | null;
+  };
+  connectivity?: {
+    method?: string | null;
+    mode?: string | null;
+    fmin_hz?: number | null;
+    fmax_hz?: number | null;
+    faverage?: boolean | null;
+  };
+  source_space?: {
+    enabled?: boolean;
+    template?: string | null;
+    inverse_method?: string | null;
+  };
+  libraries?: string[];
+  notes?: string | null;
+}
+
+export interface RunMemoryPreview {
+  run_id: string;
+  name?: string | null;
+  timestamp?: string | null;
+  data_path?: string | null;
+  status?: string;
+  is_approved?: boolean | null;
+  is_template?: boolean;
+  summary?: string | null;
+  directive?: string | null;
+  reuse_mode?: ReuseMode;
+  reference_run_id?: string | null;
+  reference_run_ids?: string[];
+  methodology?: MethodologySummary | null;
+  artifacts?: {
+    report?: string | null;
+    pipeline_script?: string | null;
+    plots?: string[];
+  } | null;
+}
+
 export interface RunSummary {
   run_id: string;
   timestamp: string;
@@ -112,13 +180,18 @@ export interface RunSummary {
   data_path?: string;
   name?: string | null;
   summary?: string | null;
+  reference_run_id?: string | null;
+  reference_run_ids?: string[];
+  is_template?: boolean;
 }
 
 export interface CreateRunRequest {
   data_path: string;
   directive: string;
   reference_run_id?: string;
+  reference_run_ids?: string[];
   name?: string;
+  reuse_mode?: ReuseMode;
 }
 
 export interface CreateRunResponse {
@@ -127,6 +200,8 @@ export interface CreateRunResponse {
   container_data_path: string;
   is_bids: boolean;
   name?: string | null;
+  reference_run_id?: string | null;
+  reference_run_ids?: string[];
 }
 
 // ---------------------------------------------------------------------------

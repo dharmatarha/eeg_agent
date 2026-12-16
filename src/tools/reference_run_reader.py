@@ -42,56 +42,82 @@ def _is_valid_single_run_id(run_id: str) -> bool:
     return not any(sep in stripped for sep in ("/", "\\", "\x00"))
 
 
+def _project_reference_dict(ref_run: dict) -> dict:
+    """Project a single reference run dictionary into priority-ordered compact fields."""
+    projected: dict = {}
+    priority_keys = (
+        "thread_id",
+        "name",
+        "is_approved",
+        "is_template",
+        "data_path",
+        "user_directive",
+        "summary",
+        "methodology",
+    )
+    for key in priority_keys:
+        if key in ref_run and ref_run[key] is not None:
+            projected[key] = ref_run[key]
+
+    if "artifacts" in ref_run and ref_run["artifacts"] is not None:
+        art = ref_run["artifacts"]
+        if isinstance(art, dict):
+            art_copy = dict(art)
+            plots = art_copy.get("plots")
+            if isinstance(plots, list) and len(plots) > 12:
+                art_copy["plots"] = list(plots[:12]) + [f"... (+{len(plots) - 12} more plots)"]
+            projected["artifacts"] = art_copy
+        else:
+            projected["artifacts"] = art
+
+    for key, limit in (("analysis_plan", 2500), ("critic_feedback", 1500)):
+        val = ref_run.get(key)
+        if val is not None and str(val).strip():
+            projected[key] = _truncate_text(str(val), limit)
+
+    handled = set(priority_keys) | {"artifacts", "analysis_plan", "critic_feedback", "raw_metadata"}
+    for key, val in ref_run.items():
+        if key not in handled:
+            projected[key] = val
+
+    if not projected and "raw_metadata" in ref_run:
+        projected["raw_metadata"] = ref_run["raw_metadata"]
+
+    return projected
+
+
 def format_reference_run_for_prompt(ref_run, max_chars: int = 8000) -> str:
     """
-    Serialize `reference_run` in priority order while bounding prompt token growth.
+    Serialize single or multiple (`list`) `reference_run` objects in priority order
+    while bounding prompt token growth.
 
     Prioritizes compact identification, summary, structured `methodology`, and `artifacts`,
     bounds prose (`analysis_plan`, `critic_feedback`), and omits bulky `raw_metadata`
     channel dumps unless `raw_metadata` is the only payload.
     """
-    if isinstance(ref_run, dict):
-        projected: dict = {}
-        priority_keys = (
-            "thread_id",
-            "name",
-            "is_approved",
-            "data_path",
-            "user_directive",
-            "summary",
-            "methodology",
-        )
-        for key in priority_keys:
-            if key in ref_run and ref_run[key] is not None:
-                projected[key] = ref_run[key]
+    if isinstance(ref_run, list):
+        items = ref_run[:3]
+        if not items:
+            return "[]"
+        if len(items) == 1:
+            return format_reference_run_for_prompt(items[0], max_chars=max_chars)
+        per_item_budget = max(1200, max_chars // len(items))
+        projected_items = []
+        for idx, item in enumerate(items, start=1):
+            serialized_item = format_reference_run_for_prompt(item, max_chars=per_item_budget)
+            try:
+                projected_items.append(json.loads(serialized_item))
+            except Exception:
+                projected_items.append({"reference_index": idx, "summary_text": serialized_item})
+        try:
+            combined = json.dumps(projected_items, indent=2)
+        except TypeError:
+            combined = str(projected_items)
+        if len(combined) > max_chars:
+            return combined[:max_chars] + "\n... [truncated]"
+        return combined
 
-        if "artifacts" in ref_run and ref_run["artifacts"] is not None:
-            art = ref_run["artifacts"]
-            if isinstance(art, dict):
-                art_copy = dict(art)
-                plots = art_copy.get("plots")
-                if isinstance(plots, list) and len(plots) > 12:
-                    art_copy["plots"] = list(plots[:12]) + [f"... (+{len(plots) - 12} more plots)"]
-                projected["artifacts"] = art_copy
-            else:
-                projected["artifacts"] = art
-
-        for key, limit in (("analysis_plan", 2500), ("critic_feedback", 1500)):
-            val = ref_run.get(key)
-            if val is not None and str(val).strip():
-                projected[key] = _truncate_text(str(val), limit)
-
-        handled = set(priority_keys) | {"artifacts", "analysis_plan", "critic_feedback", "raw_metadata"}
-        for key, val in ref_run.items():
-            if key not in handled:
-                projected[key] = val
-
-        if not projected and "raw_metadata" in ref_run:
-            projected["raw_metadata"] = ref_run["raw_metadata"]
-
-        target_obj = projected
-    else:
-        target_obj = ref_run
+    target_obj = _project_reference_dict(ref_run) if isinstance(ref_run, dict) else ref_run
 
     try:
         ref_str = json.dumps(target_obj, indent=2)
@@ -191,6 +217,7 @@ def search_past_runs(
     query: Optional[str] = "",
     status: Optional[str] = "completed",
     approved_only: bool = False,
+    templates_only: bool = False,
     limit: int = DEFAULT_SEARCH_RUNS_LIMIT,
 ) -> str:
     """
@@ -201,6 +228,7 @@ def search_past_runs(
       - query (str, optional): Space-separated keywords to match against run name, ID, directive, summary, or dataset path.
       - status (str, optional): Optional status filter (default 'completed'; pass '' or null for all statuses).
       - approved_only (bool, optional): If True, only return runs approved by the Critic QA reviewer.
+      - templates_only (bool, optional): If True, only return runs pinned as protocol templates.
       - limit (int, optional): Maximum runs to return (default 10, max 25).
     """
     try:
@@ -227,6 +255,7 @@ def search_past_runs(
         q=q_clean,
         status=status_clean,
         approved_only=bool(approved_only),
+        templates_only=bool(templates_only),
     )
 
     items = []
@@ -241,6 +270,7 @@ def search_past_runs(
             "data_path": row.get("data_path"),
             "status": row.get("status"),
             "is_approved": row.get("is_approved"),
+            "is_template": bool(row.get("is_template", False)),
             "summary": summary,
         })
 

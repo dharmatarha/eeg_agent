@@ -576,6 +576,28 @@ class TestFinalizeRun:
         assert set(["mne", "numpy", "pandas"]).issubset(set(merged["libraries"]))
         assert merged["notes"] == "ERP pipeline"
 
+    def test_finalize_persists_reference_lineage_and_preserves_template(self, mock_app_and_state, tmp_path):
+        """finalize_run extracts reference_run_id/reference_run_ids and preserves existing is_template."""
+        app, state = mock_app_and_state
+        run_id = "test_run_lineage_017"
+        run_dir = tmp_path / run_id
+        run_dir.mkdir()
+        (run_dir / "run_memory.json").write_text(json.dumps({"is_template": True}))
+        state["reference_run"] = [
+            {"thread_id": "ref_1", "name": "sop-1"},
+            {"thread_id": "ref_2", "name": "sop-2"},
+        ]
+
+        res = finalize_run(app, {"configurable": {"thread_id": run_id}}, run_id, "Lineage test", output_base_dir=str(tmp_path))
+        with open(res["memory_path"], "r", encoding="utf-8") as f:
+            mem = json.load(f)
+        assert res["reference_run_id"] == "ref_1"
+        assert res["reference_run_ids"] == ["ref_1", "ref_2"]
+        assert mem["reference_run_id"] == "ref_1"
+        assert mem["reference_run_ids"] == ["ref_1", "ref_2"]
+        assert mem["is_template"] is True
+
+
 
 
 

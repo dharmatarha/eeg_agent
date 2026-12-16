@@ -6,6 +6,8 @@ import type {
   BrowseResponse,
   CreateRunRequest,
   CreateRunResponse,
+  ReuseMode,
+  RunMemoryPreview,
   RunSummary,
 } from "./types";
 
@@ -14,6 +16,11 @@ export interface RunStateResponse {
   name?: string | null;
   summary?: string | null;
   timestamp?: string | null;
+  is_template?: boolean;
+  reference_run_id?: string | null;
+  reference_run_ids?: string[];
+  reference_run_name?: string | null;
+  reuse_mode?: ReuseMode;
   phase: string;
   state?: {
     user_directive?: string;
@@ -85,6 +92,7 @@ export interface ListRunsParams {
   q?: string;
   status?: string;
   approved_only?: boolean;
+  templates_only?: boolean;
 }
 
 /** List or search past completed and active runs. */
@@ -93,6 +101,7 @@ export async function listRuns(params?: ListRunsParams): Promise<RunSummary[]> {
   if (params?.q?.trim()) qs.set("q", params.q.trim());
   if (params?.status) qs.set("status", params.status);
   if (params?.approved_only) qs.set("approved_only", "true");
+  if (params?.templates_only) qs.set("templates_only", "true");
   const suffix = qs.toString() ? `?${qs.toString()}` : "";
   const data = await fetchJson<{ runs: RunSummary[] }>(`/api/runs${suffix}`);
   return data.runs;
@@ -163,15 +172,28 @@ export async function deleteRun(
   });
 }
 
+/** Rename and/or update template status for an existing run. */
+export async function updateRunMetadata(
+  runId: string,
+  payload: { name?: string | null; is_template?: boolean }
+): Promise<{ run_id: string; name: string | null; is_template: boolean }> {
+  return fetchJson(`/api/runs/${encodeURIComponent(runId)}`, {
+    method: "PATCH",
+    body: JSON.stringify(payload),
+  });
+}
+
 /** Rename an existing run (pass null or empty string to clear). */
 export async function renameRun(
   runId: string,
   name: string | null
 ): Promise<{ run_id: string; name: string | null }> {
-  return fetchJson(`/api/runs/${encodeURIComponent(runId)}`, {
-    method: "PATCH",
-    body: JSON.stringify({ name }),
-  });
+  return updateRunMetadata(runId, { name });
+}
+
+/** Fetch compact methodology & artifact preview metadata for a run. */
+export async function getRunMemory(runId: string): Promise<RunMemoryPreview> {
+  return fetchJson<RunMemoryPreview>(`/api/runs/${encodeURIComponent(runId)}/memory`);
 }
 
 /** Generate or regenerate a short summary for a completed run. */

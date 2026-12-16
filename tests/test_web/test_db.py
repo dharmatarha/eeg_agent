@@ -414,3 +414,66 @@ def test_sync_past_runs_handles_duplicate_names_gracefully(temp_db_path, tmp_pat
     assert set(runs.keys()) == {"run_dup_1", "run_dup_2"}
     names = sorted(r["name"] or "" for r in runs.values())
     assert names == ["", "shared-name"]
+
+
+def test_db_lineage_and_templates_persistence_and_migration(temp_db_path):
+    """Verify lineage IDs, template flags, templates_only filtering, and legacy schema migration."""
+    from src.web.db import update_run_reference_lineage, update_run_template
+
+    conn = sqlite3.connect(temp_db_path)
+    conn.execute(
+        """
+        CREATE TABLE runs_index (
+            run_id TEXT PRIMARY KEY,
+            timestamp TEXT NOT NULL,
+            directive TEXT NOT NULL,
+            status TEXT NOT NULL,
+            is_approved INTEGER,
+            data_path TEXT NOT NULL,
+            name TEXT,
+            summary TEXT,
+            failure_reason TEXT
+        )
+        """
+    )
+    conn.commit()
+    conn.close()
+
+    init_db(temp_db_path)
+    insert_run(
+        db_path=temp_db_path,
+        run_id="run_parent_1",
+        timestamp="2026-12-16T09:00:00",
+        directive="Parent",
+        status="completed",
+        is_approved=True,
+        data_path="/mnt/data/a.fif",
+        name="alpha-template",
+        is_template=True,
+    )
+    insert_run(
+        db_path=temp_db_path,
+        run_id="run_child_1",
+        timestamp="2026-12-16T09:05:00",
+        directive="Child",
+        status="completed",
+        is_approved=True,
+        data_path="/mnt/data/b.fif",
+        reference_run_id="run_parent_1",
+        reference_run_ids=["run_parent_1", "run_parent_2"],
+    )
+
+    child = get_run_by_id(temp_db_path, "run_child_1")
+    assert child["reference_run_id"] == "run_parent_1"
+    assert child["reference_run_ids"] == ["run_parent_1", "run_parent_2"]
+    assert child["is_template"] is False
+
+    tpls = search_runs(temp_db_path, templates_only=True)
+    assert [r["run_id"] for r in tpls] == ["run_parent_1"]
+
+    assert update_run_template(temp_db_path, "run_child_1", True) is True
+    assert get_run_by_id(temp_db_path, "run_child_1")["is_template"] is True
+    assert update_run_reference_lineage(temp_db_path, "run_child_1", "run_parent_2") is True
+    assert get_run_by_id(temp_db_path, "run_child_1")["reference_run_id"] == "run_parent_2"
+    assert get_run_by_id(temp_db_path, "run_child_1")["reference_run_ids"] == ["run_parent_2"]
+
