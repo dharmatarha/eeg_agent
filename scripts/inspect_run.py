@@ -18,6 +18,7 @@ Usage:
 
 import os
 import sys
+import json
 import sqlite3
 import argparse
 from langgraph.checkpoint.sqlite import SqliteSaver
@@ -91,7 +92,10 @@ def main():
                         directive = directive[:57] + "..."
                 runs.append((tid, directive))
                 name_suffix = f" ({run_meta['name']})" if run_meta.get("name") else ""
-                print(f"[{idx + 1}] Thread: {tid}{name_suffix}")
+                tpl_badge = " [TEMPLATE]" if run_meta.get("is_template") else ""
+                print(f"[{idx + 1}] Thread: {tid}{name_suffix}{tpl_badge}")
+                if run_meta.get("reference_run_ids"):
+                    print(f"    Derived from: {', '.join(run_meta['reference_run_ids'])}")
                 print(f"    Directive: {directive}")
                 if run_meta.get("summary"):
                     print(f"    Summary: {run_meta['summary']}")
@@ -131,10 +135,34 @@ def main():
         print(f"         RUN OVERVIEW: {selected_thread_id}")
         if run_meta.get("name"):
             print(f"         NAME: {run_meta['name']}")
+        if run_meta.get("is_template"):
+            print("         TEMPLATE: Yes")
         print("=" * 60)
         if run_meta.get("summary"):
             print(f"\n* Summary:")
             print(f"  {run_meta['summary']}")
+        if run_meta.get("reference_run_ids"):
+            print(f"\n* Derived From:")
+            print(f"  {', '.join(run_meta['reference_run_ids'])}")
+        if channel_values.get("reuse_mode"):
+            print(f"\n* Reuse Mode:")
+            print(f"  {channel_values['reuse_mode']}")
+        try:
+            mem_file = os.path.join(_PROJECT_ROOT, "output", selected_thread_id, "run_memory.json")
+            if os.path.exists(mem_file):
+                with open(mem_file, "r", encoding="utf-8") as f_mem:
+                    mem_data = json.load(f_mem)
+                if isinstance(mem_data, dict) and isinstance(mem_data.get("methodology"), dict):
+                    meth = mem_data["methodology"]
+                    print("\n* Methodology:")
+                    print(
+                        f"  paradigm={meth.get('paradigm')}, "
+                        f"bandpass={meth.get('preprocessing', {}).get('bandpass_hz')}, "
+                        f"spectral={meth.get('spectral', {}).get('method')}, "
+                        f"connectivity={meth.get('connectivity', {}).get('method')}"
+                    )
+        except Exception:
+            pass
 
         print(f"\n* User Directive:")
         print(f"  {channel_values.get('user_directive', 'N/A')}")

@@ -477,7 +477,7 @@ class TestFinalizeRun:
         assert heur["preprocessing"]["bad_channels_handling"] == "interpolate_bads"
         assert heur["epoching"]["mode"] == "fixed_length"
         assert heur["epoching"]["duration_sec"] == 5.0
-        assert heur["spectral"] == {"method": "welch", "fmin_hz": 0.5, "fmax_hz": 40.0, "n_fft": 1024}
+        assert heur["spectral"] == {"method": "welch", "fmin_hz": 0.5, "fmax_hz": 40.0, "n_fft": 1024, "bands_hz": None}
         assert heur["connectivity"] == {"method": "imcoh", "mode": "multitaper", "fmin_hz": 8.0, "fmax_hz": 12.0, "faverage": True}
         assert set(["mne", "mne-bids", "mne-connectivity", "numpy"]).issubset(set(heur["libraries"]))
 
@@ -528,7 +528,7 @@ class TestFinalizeRun:
         ]
         edge_method = extract_methodology_metadata("Edge case check", edge_code, use_llm=False)
         assert edge_method["preprocessing"]["montage"] == "standard_1020"
-        assert edge_method["spectral"] == {"method": "welch", "fmin_hz": 1.0, "fmax_hz": 35.0, "n_fft": 512}
+        assert edge_method["spectral"] == {"method": "welch", "fmin_hz": 1.0, "fmax_hz": 35.0, "n_fft": 512, "bands_hz": None}
         assert edge_method["connectivity"]["method"] == "wpli"
         assert edge_method["connectivity"]["fmin_hz"] == 8.0
         assert edge_method["connectivity"]["fmax_hz"] == 12.0
@@ -544,7 +544,7 @@ class TestFinalizeRun:
             "raw.filter(0.5, 30.0)\n"
             "raw.set_montage('easycap-M1')\n"
             "raw.set_eeg_reference()\n"
-            "epochs = mne.Epochs(raw, events, tmin=-0.2, tmax=0.8, baseline=(None, 0))\n"
+            "epochs = mne.Epochs(raw, events, tmin=-0.2, tmax=0.8, baseline=(None, 0), reject=dict(eeg=150e-6))\n"
             "ica = ICA(n_components=20, method='fastica')\n"
         ]
         heur = extract_methodology_metadata("ERP analysis", code, use_llm=False)
@@ -557,15 +557,16 @@ class TestFinalizeRun:
         assert heur["epoching"]["tmin_sec"] == -0.2
         assert heur["epoching"]["tmax_sec"] == 0.8
         assert heur["epoching"]["baseline"] == [None, 0]
+        assert heur["epoching"]["reject_criteria"] == "dict(eeg=150e-6)"
         assert set(["mne", "numpy", "pandas"]).issubset(set(heur["libraries"]))
 
-        # LLM prose-wrapped JSON with hallucinated key, empty montage string, empty libraries, and false ica.enabled
+        # LLM prose-wrapped JSON with hallucinated key, empty montage string, empty libraries, bands_hz, and false ica.enabled
         mock_llm = MagicMock()
         mock_llm.invoke.return_value = MagicMock(
             content=(
                 "Here is the extracted JSON:\n"
                 '{"unexpected_key": 123, "preprocessing": {"montage": "  ", "ica": {"enabled": false}}, '
-                '"libraries": [], "notes": "ERP pipeline"}'
+                '"spectral": {"bands_hz": {"alpha": [8.0, 12.0]}}, "libraries": [], "notes": "ERP pipeline"}'
             )
         )
         with patch("src.agents.llm_factory.get_llm", return_value=mock_llm):
@@ -573,6 +574,7 @@ class TestFinalizeRun:
         assert "unexpected_key" not in merged
         assert merged["preprocessing"]["montage"] == "easycap-M1"
         assert merged["preprocessing"]["ica"]["enabled"] is True
+        assert merged["spectral"]["bands_hz"] == {"alpha": [8.0, 12.0]}
         assert set(["mne", "numpy", "pandas"]).issubset(set(merged["libraries"]))
         assert merged["notes"] == "ERP pipeline"
 

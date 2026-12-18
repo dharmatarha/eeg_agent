@@ -1584,7 +1584,29 @@ def _resolve_reference_run_name(ref_run_id: Optional[str]) -> Optional[str]:
     if not ref_run_id:
         return None
     rec = get_run_by_id(DB_PATH, ref_run_id)
-    return rec.get("name") if rec else None
+    if rec and rec.get("name"):
+        return rec["name"]
+    try:
+        mem_path = os.path.join(_resolve_safe_run_dir(ref_run_id), "run_memory.json")
+        if os.path.exists(mem_path):
+            with open(mem_path, "r", encoding="utf-8") as f:
+                mem = json.load(f)
+            if isinstance(mem, dict) and isinstance(mem.get("name"), str) and mem["name"].strip():
+                return mem["name"].strip()
+    except Exception:
+        pass
+    return None
+
+
+def _resolve_reference_run_names(ref_ids: list[str]) -> dict[str, str]:
+    """Resolve `{run_id: display_name}` map for any referenced runs that have a name."""
+    names: dict[str, str] = {}
+    for rid in ref_ids:
+        if rid and rid not in names:
+            resolved = _resolve_reference_run_name(rid)
+            if resolved:
+                names[rid] = resolved
+    return names
 
 
 def _hydrate_non_active_run_state(resolved_id: str, run_dir: str) -> Optional[dict]:
@@ -1658,7 +1680,12 @@ def _hydrate_non_active_run_state(resolved_id: str, run_dir: str) -> Optional[di
 
         ref_id = (run_record or {}).get("reference_run_id") or memory.get("reference_run_id")
         ref_ids = (run_record or {}).get("reference_run_ids") or memory.get("reference_run_ids") or ([ref_id] if ref_id else [])
-        is_template = bool((run_record or {}).get("is_template") or memory.get("is_template", False))
+        is_template = (
+            bool(run_record.get("is_template"))
+            if run_record is not None
+            else bool(memory.get("is_template", False))
+        )
+        ref_names = _resolve_reference_run_names(ref_ids)
 
         return {
             "run_id": resolved_id,
@@ -1668,7 +1695,8 @@ def _hydrate_non_active_run_state(resolved_id: str, run_dir: str) -> Optional[di
             "is_template": is_template,
             "reference_run_id": ref_id,
             "reference_run_ids": ref_ids,
-            "reference_run_name": _resolve_reference_run_name(ref_id),
+            "reference_run_name": ref_names.get(ref_id) if ref_id else None,
+            "reference_run_names": ref_names,
             "reuse_mode": memory.get("reuse_mode") or state_values.get("reuse_mode") or "adapt_to_dataset",
             "phase": RunPhase.COMPLETED,
             "memory": memory,
@@ -1732,6 +1760,7 @@ def _hydrate_non_active_run_state(resolved_id: str, run_dir: str) -> Optional[di
         )
         ref_id = run_record.get("reference_run_id")
         ref_ids = run_record.get("reference_run_ids") or ([ref_id] if ref_id else [])
+        ref_names = _resolve_reference_run_names(ref_ids)
         return {
             "run_id": resolved_id,
             "name": run_record.get("name"),
@@ -1740,7 +1769,8 @@ def _hydrate_non_active_run_state(resolved_id: str, run_dir: str) -> Optional[di
             "is_template": bool(run_record.get("is_template", False)),
             "reference_run_id": ref_id,
             "reference_run_ids": ref_ids,
-            "reference_run_name": _resolve_reference_run_name(ref_id),
+            "reference_run_name": ref_names.get(ref_id) if ref_id else None,
+            "reference_run_names": ref_names,
             "reuse_mode": state_values.get("reuse_mode") or "adapt_to_dataset",
             "phase": "failed",
             "state": state_values,
@@ -1763,7 +1793,7 @@ async def get_run_state(run_id: str):
     if active_run and active_run["run_id"] == resolved_id:
         ref_id = active_run.get("reference_run_id")
         ref_ids = active_run.get("reference_run_ids") or ([ref_id] if ref_id else [])
-        ref_name = await asyncio.to_thread(_resolve_reference_run_name, ref_id) if ref_id else None
+        ref_names = await asyncio.to_thread(_resolve_reference_run_names, ref_ids) if ref_ids else {}
         result = {
             "run_id": resolved_id,
             "name": active_run.get("name"),
@@ -1772,7 +1802,8 @@ async def get_run_state(run_id: str):
             "is_template": bool(active_run.get("is_template", False)),
             "reference_run_id": ref_id,
             "reference_run_ids": ref_ids,
-            "reference_run_name": ref_name,
+            "reference_run_name": ref_names.get(ref_id) if ref_id else None,
+            "reference_run_names": ref_names,
             "reuse_mode": active_run.get("reuse_mode") or "adapt_to_dataset",
             "phase": active_run["phase"],
             "state": {
@@ -1834,6 +1865,12 @@ def _read_run_memory_preview_sync(resolved_id: str, run_dir: str) -> Optional[di
     is_approved = (run_record or {}).get("is_approved")
     if is_approved is None:
         is_approved = memory.get("is_approved")
+    directive_text = memory.get("user_directive") or (run_record or {}).get("directive")
+    is_template = (
+        bool(run_record.get("is_template"))
+        if run_record is not None
+        else bool(memory.get("is_template", False))
+    )
 
     return {
         "run_id": resolved_id,
@@ -1842,14 +1879,15 @@ def _read_run_memory_preview_sync(resolved_id: str, run_dir: str) -> Optional[di
         "data_path": memory.get("data_path") or (run_record or {}).get("data_path"),
         "status": (run_record or {}).get("status") or "completed",
         "is_approved": is_approved,
-        "is_template": bool((run_record or {}).get("is_template") or memory.get("is_template", False)),
+        "is_template": is_template,
         "summary": (run_record or {}).get("summary") or memory.get("summary"),
-        "directive": memory.get("user_directive") or (run_record or {}).get("directive"),
+        "directive": directive_text,
+        "user_directive": directive_text,
         "reuse_mode": memory.get("reuse_mode") or "adapt_to_dataset",
         "reference_run_id": ref_id,
         "reference_run_ids": ref_ids,
         "methodology": memory.get("methodology"),
-        "artifacts": memory.get("artifacts"),
+        "artifacts": memory.get("artifacts") or {},
     }
 
 

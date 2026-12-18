@@ -20,6 +20,7 @@ export interface RunStateResponse {
   reference_run_id?: string | null;
   reference_run_ids?: string[];
   reference_run_name?: string | null;
+  reference_run_names?: Record<string, string>;
   reuse_mode?: ReuseMode;
   phase: string;
   state?: {

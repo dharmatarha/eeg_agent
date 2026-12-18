@@ -80,12 +80,27 @@ def test_inspect_run_cli_with_empty_pythonpath(tmp_path):
             {
                 "user_directive": "CLI inspect test",
                 "data_path": "/mnt/data/sample.fif",
+                "reuse_mode": "strict_replicate",
                 "retry_count": 1,
                 "error_count": 0,
                 "executed_code_blocks": [
                     {"code": "print('retry ok')", "logs": "retry ok", "error": False, "iteration": 2}
                 ],
             },
+        )
+        from src.web.db import init_db, insert_run
+
+        init_db(str(db_file))
+        insert_run(
+            str(db_file),
+            thread_id,
+            "2026-12-08T12:00:00",
+            "CLI inspect test",
+            "completed",
+            True,
+            "/mnt/data/sample.fif",
+            is_template=True,
+            reference_run_id="run_parent_x",
         )
     finally:
         conn.close()
@@ -104,3 +119,6 @@ def test_inspect_run_cli_with_empty_pythonpath(tmp_path):
     assert proc.returncode == 0, proc.stderr
     assert "[Iteration 2]" in proc.stdout
     assert "Retry Count: 1" in proc.stdout
+    assert "TEMPLATE: Yes" in proc.stdout
+    assert "run_parent_x" in proc.stdout
+    assert "strict_replicate" in proc.stdout

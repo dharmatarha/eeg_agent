@@ -34,6 +34,7 @@ interface RunSummaryCardProps {
   referenceRunId?: string | null;
   referenceRunIds?: string[];
   referenceRunName?: string | null;
+  referenceRunNames?: Record<string, string>;
   reuseMode?: ReuseMode;
   onSummaryUpdated: (summary: string) => void;
   onTemplateUpdated?: (isTemplate: boolean) => void;
@@ -55,6 +56,7 @@ export function RunSummaryCard({
   referenceRunId = null,
   referenceRunIds = [],
   referenceRunName = null,
+  referenceRunNames = {},
   reuseMode = "adapt_to_dataset",
   onSummaryUpdated,
   onTemplateUpdated,
@@ -185,28 +187,43 @@ export function RunSummaryCard({
             </div>
           </div>
 
-          {referenceRunId && (
-            <div className="rounded-lg border border-indigo-500/20 bg-indigo-500/10 px-3.5 py-2.5 flex flex-wrap items-center justify-between gap-2 text-xs">
-              <div className="flex items-center gap-2 min-w-0">
-                <GitBranch className="w-3.5 h-3.5 text-indigo-300 shrink-0" />
-                <span className="text-slate-400">Derived from:</span>
-                <Link
-                  href={`/run/${encodeURIComponent(referenceRunId)}`}
-                  className="font-medium text-indigo-300 hover:text-indigo-200 underline underline-offset-2 truncate"
-                >
-                  {referenceRunName || referenceRunId}
-                </Link>
-                {referenceRunIds.length > 1 && (
-                  <span className="text-[11px] text-indigo-300/80">
-                    +{referenceRunIds.length - 1} more reference(s)
-                  </span>
-                )}
+          {(referenceRunIds.length > 0 || referenceRunId) && (() => {
+            const orderedRefs = referenceRunIds.length > 0
+              ? referenceRunIds
+              : referenceRunId
+                ? [referenceRunId]
+                : [];
+            return (
+              <div className="rounded-lg border border-indigo-500/20 bg-indigo-500/10 px-3.5 py-2.5 flex flex-wrap items-center justify-between gap-2 text-xs">
+                <div className="flex flex-wrap items-center gap-1.5 min-w-0">
+                  <GitBranch className="w-3.5 h-3.5 text-indigo-300 shrink-0" />
+                  <span className="text-slate-400">Derived from:</span>
+                  {orderedRefs.map((refId, idx) => {
+                    const label =
+                      referenceRunNames[refId] ||
+                      (refId === referenceRunId ? referenceRunName : null) ||
+                      refId;
+                    return (
+                      <span key={refId} className="inline-flex items-center gap-1 min-w-0">
+                        <Link
+                          href={`/run/${encodeURIComponent(refId)}`}
+                          className="font-medium text-indigo-300 hover:text-indigo-200 underline underline-offset-2 truncate max-w-[220px]"
+                        >
+                          {label}
+                        </Link>
+                        {idx < orderedRefs.length - 1 && (
+                          <span className="text-slate-500">,</span>
+                        )}
+                      </span>
+                    );
+                  })}
+                </div>
+                <span className="text-[10px] font-mono uppercase tracking-wider px-2 py-0.5 rounded bg-indigo-500/20 text-indigo-200 border border-indigo-500/30">
+                  {reuseMode === "strict_replicate" ? "Strict Replication" : "Adapted"}
+                </span>
               </div>
-              <span className="text-[10px] font-mono uppercase tracking-wider px-2 py-0.5 rounded bg-indigo-500/20 text-indigo-200 border border-indigo-500/30">
-                {reuseMode === "strict_replicate" ? "Strict Replication" : "Adapted"}
-              </span>
-            </div>
-          )}
+            );
+          })()}
 
           {directive && (
             <div>

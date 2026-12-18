@@ -116,6 +116,7 @@ def main():
 
     ref_input = input("\nEnter a previous Run ID or Run Name to reference (optional, press ENTER to skip): ").strip()
     reference_run_memory = None
+    initial_ref_id = None
     if ref_input:
         ref_run_id = resolve_run_id(db_path, ref_input) or ref_input
         output_root = os.path.realpath(os.path.abspath(os.path.join(os.path.dirname(__file__), "output")))
@@ -133,6 +134,7 @@ def main():
             try:
                 with open(ref_memory_path, "r", encoding="utf-8") as f_ref:
                     reference_run_memory = json.load(f_ref)
+                initial_ref_id = str((reference_run_memory or {}).get("thread_id") or ref_run_id).strip()
                 logger.info("Loaded reference memory from %s", ref_memory_path)
                 print(f"Successfully loaded memory from reference run: {ref_run_id}")
             except Exception as e:
@@ -213,6 +215,8 @@ def main():
                 data_path=container_data_path,
                 name=run_name,
                 failure_reason="plan_rejected",
+                reference_run_id=initial_ref_id,
+                reference_run_ids=[initial_ref_id] if initial_ref_id else None,
             )
             final_recorded = True
             return
@@ -267,6 +271,8 @@ def main():
         result = finalize_run(app, config, thread_id, directive, run_name=run_name)
 
         final_state_values = app.get_state(config).values
+        final_ref_id = result.get("reference_run_id") or initial_ref_id
+        final_ref_ids = result.get("reference_run_ids") or ([initial_ref_id] if initial_ref_id else None)
         insert_run(
             db_path=db_path,
             run_id=thread_id,
@@ -277,6 +283,8 @@ def main():
             data_path=container_data_path,
             name=run_name,
             summary=result.get("summary"),
+            reference_run_id=final_ref_id,
+            reference_run_ids=final_ref_ids,
         )
         final_recorded = True
         prune_intermediate_checkpoints(db_path, thread_id)
@@ -301,6 +309,8 @@ def main():
                     data_path=container_data_path,
                     name=run_name,
                     failure_reason=f"error: {e}",
+                    reference_run_id=initial_ref_id,
+                    reference_run_ids=[initial_ref_id] if initial_ref_id else None,
                 )
             except Exception:
                 pass

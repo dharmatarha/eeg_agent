@@ -1842,9 +1842,22 @@ def test_multi_ref_create_template_patch_and_memory_preview_endpoint(client, out
     mem_data = mem_resp.json()
     assert mem_data["run_id"] == "run_ref_a"
     assert mem_data["is_template"] is True
+    assert mem_data["status"] == "completed"
+    assert mem_data["directive"] == "Dir 1"
     assert mem_data["methodology"] == {"paradigm": "spectral"}
     assert "raw_metadata" not in mem_data
     assert client.get("/api/runs/missing_xyz/memory").status_code == 404
+
+    # DB-indexed run without run_memory.json still serves fallback preview and honors DB unpin
+    insert_run(srv.DB_PATH, "run_no_mem", "2026-12-16T08:05:00", "Fallback dir", "failed", False, "/mnt/data/b.fif")
+    fb_resp = client.get("/api/runs/run_no_mem/memory")
+    assert fb_resp.status_code == 200
+    assert fb_resp.json()["directive"] == "Fallback dir"
+    assert fb_resp.json()["status"] == "failed"
+
+    client.patch("/api/runs/preproc-sop", json={"is_template": False})
+    assert client.get("/api/runs/preproc-sop/memory").json()["is_template"] is False
+    client.patch("/api/runs/preproc-sop", json={"is_template": True})
 
     # Enforce max 3 references
     too_many = client.post(
@@ -1882,6 +1895,7 @@ def test_multi_ref_create_template_patch_and_memory_preview_endpoint(client, out
     assert st["reference_run_id"] == "run_ref_a"
     assert st["reference_run_name"] == "preproc-sop"
     assert st["reference_run_ids"] == ["run_ref_a", "run_ref_b"]
+    assert st["reference_run_names"] == {"run_ref_a": "preproc-sop", "run_ref_b": "conn-sop"}
 
 
 

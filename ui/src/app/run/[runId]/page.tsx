@@ -73,6 +73,7 @@ function SessionContent() {
     referenceRunId,
     referenceRunIds,
     referenceRunName,
+    referenceRunNames,
     reuseMode,
     setRunName,
     setRunSummary,
@@ -443,6 +444,7 @@ function SessionContent() {
                 referenceRunId={referenceRunId}
                 referenceRunIds={referenceRunIds}
                 referenceRunName={referenceRunName}
+                referenceRunNames={referenceRunNames}
                 reuseMode={reuseMode}
                 onSummaryUpdated={(newSummary) => setRunSummary(newSummary)}
                 onTemplateUpdated={(nextTpl) => {

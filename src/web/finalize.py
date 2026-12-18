@@ -464,12 +464,14 @@ def _extract_methodology_heuristic(code_text: str, analysis_plan: str = "") -> d
         "tmin_sec": None,
         "tmax_sec": None,
         "baseline": None,
+        "reject_criteria": None,
     }
     spectral: dict = {
         "method": None,
         "fmin_hz": None,
         "fmax_hz": None,
         "n_fft": None,
+        "bands_hz": None,
     }
     connectivity: dict = {
         "method": None,
@@ -572,6 +574,11 @@ def _extract_methodology_heuristic(code_text: str, analysis_plan: str = "") -> d
         if "baseline" in kw:
             parsed_bl = _to_literal_list_or_str(kw["baseline"])
             epoching["baseline"] = parsed_bl if parsed_bl is not None else kw["baseline"].strip()
+        if "reject" in kw:
+            rej_raw = kw["reject"].strip()
+            if rej_raw and rej_raw != "None":
+                parsed_rej = _to_literal_list_or_str(rej_raw)
+                epoching["reject_criteria"] = parsed_rej if parsed_rej is not None else rej_raw
 
     for args_str in _extract_call_args(code, r"(?:\bmne\.time_frequency\.|\b)psd_array_welch"):
         _, kw = _parse_call_kwargs(args_str)
