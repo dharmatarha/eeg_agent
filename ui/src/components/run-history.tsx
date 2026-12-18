@@ -21,6 +21,7 @@ const ACTIVE_STATUS_LABELS: Record<string, string> = {
   awaiting_hitl: "Awaiting HITL",
   executor: "Executing",
   critic: "Reviewing",
+  finalizing: "Finalizing",
 };
 
 function formatActiveStatus(status: string): string {

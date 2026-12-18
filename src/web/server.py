@@ -423,6 +423,7 @@ class RunPhase(str, Enum):
     AWAITING_HITL = "awaiting_hitl"
     EXECUTING = "executor"
     REVIEWING = "critic"
+    FINALIZING = "finalizing"
     COMPLETED = "completed"
     FAILED = "failed"
 
@@ -1193,12 +1194,12 @@ async def run_execution_loop(run_id: str):
                     return
 
         # --- Phase 4: Finalize ---
-        run["phase"] = RunPhase.COMPLETED
-        update_run_status(DB_PATH, run_id, RunPhase.COMPLETED.value)
+        run["phase"] = RunPhase.FINALIZING
+        update_run_status(DB_PATH, run_id, RunPhase.FINALIZING.value)
         await broadcast_event(
             {
                 "type": "status",
-                "phase": "completed",
+                "phase": RunPhase.FINALIZING.value,
                 "message": "Generating output artifacts...",
             }
         )
@@ -1213,7 +1214,6 @@ async def run_execution_loop(run_id: str):
             run.get("name"),
         )
         await asyncio.to_thread(prune_intermediate_checkpoints, DB_PATH, run_id)
-        update_run_status(DB_PATH, run_id, RunPhase.COMPLETED.value, is_approved=result.get("is_approved"))
 
         run["summary"] = result.get("summary")
         if result.get("summary"):
@@ -1225,6 +1225,11 @@ async def run_execution_loop(run_id: str):
                 result.get("reference_run_id"),
                 result.get("reference_run_ids"),
             )
+            run["reference_run_id"] = result.get("reference_run_id")
+            run["reference_run_ids"] = list(result.get("reference_run_ids") or [])
+
+        run["phase"] = RunPhase.COMPLETED
+        update_run_status(DB_PATH, run_id, RunPhase.COMPLETED.value, is_approved=result.get("is_approved"))
 
         await broadcast_event(
             {

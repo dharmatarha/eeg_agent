@@ -1898,5 +1898,98 @@ def test_multi_ref_create_template_patch_and_memory_preview_endpoint(client, out
     assert st["reference_run_names"] == {"run_ref_a": "preproc-sop", "run_ref_b": "conn-sop"}
 
 
+@pytest.mark.asyncio
+async def test_finalize_does_not_mark_completed_before_artifacts_persisted(client):
+    from unittest.mock import AsyncMock
+    import src.web.server as server
+    from src.web.db import get_run_by_id, insert_run
+    from src.web.server import RunPhase, run_execution_loop
+
+    run_id = "run_finalize_race_check"
+    insert_run(
+        server.DB_PATH,
+        run_id,
+        "2026-12-18T20:00:00",
+        "Check finalize race",
+        "executor",
+        None,
+        "/mnt/data/sample.fif",
+    )
+
+    mock_hitl_event = MagicMock()
+    mock_hitl_event.wait = AsyncMock()
+    event_log: list[dict] = []
+    run_obj = {
+        "run_id": run_id,
+        "name": "Finalize Race Check",
+        "directive": "Check finalize race",
+        "data_path": "/fake/sample.fif",
+        "container_data_path": "/mnt/data/sample.fif",
+        "is_bids": False,
+        "initial_state": {"user_directive": "Check finalize race"},
+        "phase": RunPhase.PLANNING,
+        "graph_app": None,
+        "graph_config": None,
+        "task": None,
+        "event_log": event_log,
+        "websockets": set(),
+        "hitl_event": mock_hitl_event,
+        "hitl_decision": {"decision": "approve", "feedback": ""},
+        "error": None,
+    }
+    server.active_run = run_obj
+
+    observed: dict = {}
+
+    def fake_finalize(*_args, **_kwargs):
+        db_row = get_run_by_id(server.DB_PATH, run_id)
+        observed["phase_during"] = server.active_run["phase"]
+        observed["db_status_during"] = db_row["status"] if db_row else None
+        observed["events_during"] = list(event_log)
+        return {
+            "report_path": "final_report.md",
+            "pipeline_path": "analysis_pipeline.py",
+            "plot_files": [],
+            "summary": "Finalized summary",
+            "is_approved": True,
+            "reference_run_id": "run_ref_1",
+            "reference_run_ids": ["run_ref_1"],
+        }
+
+    mock_graph = MagicMock()
+    mock_state = MagicMock()
+    mock_state.values = {"analysis_plan": "Mock Plan"}
+    mock_graph.get_state.return_value = mock_state
+
+    try:
+        with patch("src.web.server.build_workflow", return_value=mock_graph), \
+             patch("src.web.server._run_graph_phase_1"), \
+             patch(
+                 "src.web.server._run_graph_phase_2",
+                 return_value=[("executor", {"executed_code_blocks": [], "generated_plots": []})],
+             ), \
+             patch("src.web.server.finalize_run", side_effect=fake_finalize):
+            await run_execution_loop(run_id)
+    finally:
+        server.active_run = None
+
+    assert observed["phase_during"] == RunPhase.FINALIZING
+    assert observed["db_status_during"] == "finalizing"
+    assert not any(
+        e.get("type") == "completed" or e.get("phase") == "completed"
+        for e in observed["events_during"]
+    )
+    assert run_obj["phase"] == RunPhase.COMPLETED
+    db_after = get_run_by_id(server.DB_PATH, run_id)
+    assert db_after is not None
+    assert db_after["status"] == "completed"
+    assert db_after["summary"] == "Finalized summary"
+    assert db_after["reference_run_id"] == "run_ref_1"
+    assert run_obj["reference_run_id"] == "run_ref_1"
+    assert run_obj["reference_run_ids"] == ["run_ref_1"]
+    assert event_log[-1]["type"] == "completed"
+
+
+
 
 

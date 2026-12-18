@@ -44,6 +44,10 @@ const phaseBadge: Record<string, { label: string; color: string }> = {
   },
   executor: { label: "Executing", color: "bg-purple-500/20 text-purple-400" },
   critic: { label: "Reviewing", color: "bg-cyan-500/20 text-cyan-400" },
+  finalizing: {
+    label: "Finalizing",
+    color: "bg-teal-500/20 text-teal-400 animate-pulse",
+  },
   completed: {
     label: "Completed",
     color: "bg-emerald-500/20 text-emerald-400",

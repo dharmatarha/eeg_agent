@@ -82,6 +82,7 @@ export type RunPhase =
   | "awaiting_hitl"
   | "executor"
   | "critic"
+  | "finalizing"
   | "completed"
   | "failed";
 
