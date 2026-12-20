@@ -13,16 +13,20 @@ Supports one active run at a time (single-session design).
 
 import ast
 import asyncio
+import csv
 import hmac
 import inspect
+import io
 import json
 import logging
+import mimetypes
 import os
+import posixpath
 import shutil
 import sys
 import threading
 import uuid
-from datetime import datetime
+from datetime import datetime, timezone
 from enum import Enum
 from typing import Any, Literal, Optional
 from contextlib import asynccontextmanager
@@ -1316,6 +1320,7 @@ async def run_execution_loop(run_id: str, resume_from_hitl: bool = False):
                 "artifacts": {
                     "report": "final_report.md" if result.get("report_path") else None,
                     "pipeline": "analysis_pipeline.py" if result.get("pipeline_path") else None,
+                    "notebook": "analysis_notebook.ipynb" if result.get("notebook_path") else None,
                     "plots": result.get("plot_files", []),
                 },
             }
@@ -2113,6 +2118,180 @@ async def get_run_plot(run_id: str, filename: str):
     if not os.path.exists(filepath):
         raise HTTPException(status_code=404, detail="Plot not found.")
     return FileResponse(filepath, media_type=media_type)
+
+
+_PREVIEWABLE_ARTIFACT_EXTS = {".csv", ".tsv", ".txt", ".md", ".json", ".py", ".ipynb"}
+_MAX_ARTIFACT_PREVIEW_BYTES = 65536
+_MAX_ARTIFACT_PREVIEW_ROWS = 50
+
+
+def _infer_artifact_content_type(filename: str) -> str:
+    ext = os.path.splitext(filename.lower())[1]
+    if ext == ".ipynb":
+        return "application/x-ipynb+json; charset=utf-8"
+    if ext == ".md":
+        return "text/markdown; charset=utf-8"
+    if ext == ".csv":
+        return "text/csv; charset=utf-8"
+    if ext == ".tsv":
+        return "text/tab-separated-values; charset=utf-8"
+    if ext == ".py":
+        return "text/x-python; charset=utf-8"
+    if ext == ".json":
+        return "application/json; charset=utf-8"
+    guessed, _ = mimetypes.guess_type(filename)
+    return guessed or "application/octet-stream"
+
+
+def _classify_artifact_category(filename: str) -> str:
+    ext = os.path.splitext(filename.lower())[1]
+    if ext in {".csv", ".tsv", ".parquet"}:
+        return "table"
+    if ext in {".py", ".ipynb"}:
+        return "code"
+    if ext in {".md", ".json", ".txt"}:
+        return "report"
+    if ext in {".png", ".jpg", ".jpeg", ".webp", ".svg", ".pdf"}:
+        return "plot"
+    if ext in {".fif", ".set", ".fdt", ".edf", ".bdf", ".h5", ".hdf5", ".npz", ".npy", ".pkl"}:
+        return "eeg_derivative"
+    return "other"
+
+
+def _resolve_safe_artifact_path(run_dir: str, rel_path: str) -> tuple[str, str]:
+    """Validate and resolve a relative artifact path strictly inside `run_dir`."""
+    if not isinstance(rel_path, str) or "\x00" in rel_path or "\\" in rel_path or rel_path.startswith("/"):
+        raise HTTPException(status_code=400, detail="Invalid artifact path.")
+    clean = rel_path.strip()
+    if not clean:
+        raise HTTPException(status_code=400, detail="Invalid artifact path.")
+    parts = clean.split("/")
+    if any(part in {"", ".", ".."} for part in parts):
+        raise HTTPException(status_code=400, detail="Invalid artifact path.")
+    norm_rel = posixpath.normpath(clean)
+    real_run_dir = os.path.realpath(os.path.abspath(run_dir))
+    candidate = os.path.join(real_run_dir, *norm_rel.split("/"))
+    if os.path.islink(candidate):
+        raise HTTPException(status_code=400, detail="Disallowed symlink artifact.")
+    real_target = os.path.realpath(os.path.abspath(candidate))
+    try:
+        contained = os.path.commonpath([real_run_dir, real_target]) == real_run_dir and real_target != real_run_dir
+    except ValueError:
+        contained = False
+    if not contained:
+        raise HTTPException(status_code=400, detail="Invalid artifact path.")
+    return norm_rel, real_target
+
+
+def _list_local_artifacts(run_dir: str) -> list[dict[str, Any]]:
+    """List non-hidden, non-symlink files inside `run_dir` with category metadata."""
+    real_run_dir = os.path.realpath(os.path.abspath(run_dir))
+    if not os.path.isdir(real_run_dir):
+        return []
+    items: list[dict[str, Any]] = []
+    for root, dirs, files in os.walk(real_run_dir, followlinks=False):
+        dirs[:] = sorted(d for d in dirs if not d.startswith(".") and not os.path.islink(os.path.join(root, d)))
+        for fname in sorted(files):
+            if fname.startswith("."):
+                continue
+            fpath = os.path.join(root, fname)
+            if os.path.islink(fpath) or not os.path.isfile(fpath):
+                continue
+            real_fpath = os.path.realpath(fpath)
+            try:
+                if os.path.commonpath([real_run_dir, real_fpath]) != real_run_dir:
+                    continue
+                stat = os.stat(real_fpath)
+            except (OSError, ValueError):
+                continue
+            rel = os.path.relpath(fpath, real_run_dir).replace(os.sep, "/")
+            items.append({
+                "path": rel,
+                "name": fname,
+                "size_bytes": stat.st_size,
+                "content_type": _infer_artifact_content_type(fname),
+                "category": _classify_artifact_category(fname),
+                "modified_at": datetime.fromtimestamp(stat.st_mtime, tz=timezone.utc).isoformat(),
+            })
+    items.sort(key=lambda item: item["path"])
+    return items
+
+
+@app.get("/api/runs/{run_id}/artifacts")
+async def list_run_artifacts(run_id: str):
+    """List downloadable artifacts stored locally for a run."""
+    resolved_id = await asyncio.to_thread(resolve_run_id, DB_PATH, run_id) or run_id
+    run_dir = _resolve_safe_run_dir(resolved_id)
+    artifacts = await asyncio.to_thread(_list_local_artifacts, run_dir)
+    return JSONResponse(content={"run_id": resolved_id, "artifacts": artifacts})
+
+
+@app.get("/api/runs/{run_id}/artifacts/{artifact_path:path}")
+async def get_run_artifact(
+    run_id: str,
+    artifact_path: str,
+    preview: bool = Query(default=False),
+):
+    """Serve an inline preview (`?preview=true`) or attachment download for a run artifact."""
+    resolved_id = await asyncio.to_thread(resolve_run_id, DB_PATH, run_id) or run_id
+    run_dir = _resolve_safe_run_dir(resolved_id)
+    clean_rel, safe_path = _resolve_safe_artifact_path(run_dir, artifact_path)
+    if not os.path.isfile(safe_path):
+        raise HTTPException(status_code=404, detail=f"Artifact '{clean_rel}' not found.")
+
+    ext = posixpath.splitext(clean_rel.lower())[1]
+    basename = posixpath.basename(clean_rel)
+    content_type = _infer_artifact_content_type(basename)
+
+    if preview:
+        if ext not in _PREVIEWABLE_ARTIFACT_EXTS:
+            raise HTTPException(
+                status_code=400,
+                detail=f"Inline preview is not supported for '{ext or 'binary'}' files.",
+            )
+
+        def _read_preview() -> tuple[bytes, int, bool]:
+            total = os.path.getsize(safe_path)
+            with open(safe_path, "rb") as f_in:
+                data = f_in.read(_MAX_ARTIFACT_PREVIEW_BYTES)
+            return data, total, total > _MAX_ARTIFACT_PREVIEW_BYTES
+
+        data, total_size, truncated = await asyncio.to_thread(_read_preview)
+        text = data.decode("utf-8", errors="replace")
+        payload: dict[str, Any] = {
+            "path": clean_rel,
+            "name": basename,
+            "content_type": content_type,
+            "size_bytes": total_size,
+            "truncated": truncated,
+            "text": text,
+        }
+        if ext in {".csv", ".tsv"}:
+            delimiter = "\t" if ext == ".tsv" else ","
+            try:
+                reader = csv.reader(io.StringIO(text), delimiter=delimiter)
+                parsed_rows: list[list[str]] = []
+                for idx, row in enumerate(reader):
+                    if idx > _MAX_ARTIFACT_PREVIEW_ROWS:
+                        break
+                    parsed_rows.append(row)
+                if parsed_rows:
+                    payload["columns"] = parsed_rows[0]
+                    payload["rows"] = parsed_rows[1:]
+                else:
+                    payload["columns"] = []
+                    payload["rows"] = []
+            except csv.Error:
+                payload["columns"] = []
+                payload["rows"] = []
+        return JSONResponse(content=payload)
+
+    return FileResponse(
+        safe_path,
+        media_type=content_type,
+        filename=basename,
+        content_disposition_type="attachment",
+    )
 
 
 def _accept_hitl_decision(run: dict, decision: Any, feedback: Any) -> tuple[bool, int, str]:

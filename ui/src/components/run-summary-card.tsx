@@ -15,8 +15,14 @@ import {
   GitBranch,
   RefreshCw,
   Pin,
+  FolderOpen,
+  Download,
 } from "lucide-react";
-import { regenerateRunSummary, updateRunMetadata } from "@/lib/api";
+import {
+  getArtifactDownloadUrl,
+  regenerateRunSummary,
+  updateRunMetadata,
+} from "@/lib/api";
 import type { ReuseMode } from "@/lib/types";
 
 interface RunSummaryCardProps {
@@ -38,7 +44,7 @@ interface RunSummaryCardProps {
   reuseMode?: ReuseMode;
   onSummaryUpdated: (summary: string) => void;
   onTemplateUpdated?: (isTemplate: boolean) => void;
-  onSelectTab: (tab: "summary" | "chat" | "code" | "plots" | "report") => void;
+  onSelectTab: (tab: "summary" | "chat" | "code" | "plots" | "files" | "report") => void;
 }
 
 export function RunSummaryCard({
@@ -263,6 +269,34 @@ export function RunSummaryCard({
               <Terminal className="w-3.5 h-3.5" />
               View Code ({codeCount})
             </button>
+            <button
+              type="button"
+              onClick={() => onSelectTab("files")}
+              className="flex items-center gap-1.5 px-3.5 py-2 rounded-lg text-xs font-medium bg-sky-500/10 text-sky-300 border border-sky-500/20 hover:bg-sky-500/20 transition-colors cursor-pointer"
+            >
+              <FolderOpen className="w-3.5 h-3.5" />
+              View All Files
+            </button>
+            {codeCount > 0 && (
+              <>
+                <a
+                  href={getArtifactDownloadUrl(runId, "analysis_pipeline.py")}
+                  download="analysis_pipeline.py"
+                  className="flex items-center gap-1.5 px-3 py-2 rounded-lg text-xs font-medium bg-white/5 hover:bg-white/10 text-slate-300 border border-white/10 transition-colors"
+                >
+                  <Download className="w-3.5 h-3.5" />
+                  .py
+                </a>
+                <a
+                  href={getArtifactDownloadUrl(runId, "analysis_notebook.ipynb")}
+                  download="analysis_notebook.ipynb"
+                  className="flex items-center gap-1.5 px-3 py-2 rounded-lg text-xs font-medium bg-white/5 hover:bg-white/10 text-slate-300 border border-white/10 transition-colors"
+                >
+                  <Download className="w-3.5 h-3.5" />
+                  .ipynb
+                </a>
+              </>
+            )}
             {phase === "completed" && (
               <Link
                 href={`/?ref=${encodeURIComponent(runId)}`}

@@ -3,11 +3,13 @@
  */
 
 import type {
+  ArtifactPreview,
   BrowseResponse,
   CreateRunRequest,
   CreateRunResponse,
   PlanKind,
   ReuseMode,
+  RunArtifact,
   RunMemoryPreview,
   RunSummary,
 } from "./types";
@@ -240,6 +242,40 @@ export function getStreamUrl(runId: string, lastSeq?: number): string {
 /** Get the URL for a plot image. */
 export function getPlotUrl(runId: string, filename: string): string {
   return `${getApiUrl()}/api/runs/${encodeURIComponent(runId)}/plots/${encodeURIComponent(filename)}`;
+}
+
+/** List all downloadable output artifacts saved for a run. */
+export async function listRunArtifacts(runId: string): Promise<RunArtifact[]> {
+  const data = await fetchJson<{ run_id: string; artifacts: RunArtifact[] }>(
+    `/api/runs/${encodeURIComponent(runId)}/artifacts`
+  );
+  return data.artifacts || [];
+}
+
+/** Fetch an inline preview (text or CSV/TSV table rows) for an artifact. */
+export async function getArtifactPreview(
+  runId: string,
+  artifactPath: string
+): Promise<ArtifactPreview> {
+  const encodedPath = artifactPath
+    .split("/")
+    .map((seg) => encodeURIComponent(seg))
+    .join("/");
+  return fetchJson<ArtifactPreview>(
+    `/api/runs/${encodeURIComponent(runId)}/artifacts/${encodedPath}?preview=true`
+  );
+}
+
+/** Build the attachment download URL for a run artifact. */
+export function getArtifactDownloadUrl(
+  runId: string,
+  artifactPath: string
+): string {
+  const encodedPath = artifactPath
+    .split("/")
+    .map((seg) => encodeURIComponent(seg))
+    .join("/");
+  return `${getApiUrl()}/api/runs/${encodeURIComponent(runId)}/artifacts/${encodedPath}`;
 }
 
 /** Get the active or completed state of a run. */

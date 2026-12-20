@@ -599,6 +599,31 @@ class TestFinalizeRun:
         assert mem["reference_run_ids"] == ["ref_1", "ref_2"]
         assert mem["is_template"] is True
 
+    def test_finalize_writes_valid_nbformat_45_notebook(self, mock_app_and_state, tmp_path):
+        """finalize_run writes a valid nbformat 4.5 analysis_notebook.ipynb and indexes it."""
+        app, _ = mock_app_and_state
+        run_id = "test_run_nb_018"
+        res = finalize_run(
+            app,
+            {"configurable": {"thread_id": run_id}},
+            run_id,
+            "Notebook export test",
+            output_base_dir=str(tmp_path),
+        )
+        assert res["notebook_path"] is not None
+        assert os.path.isfile(res["notebook_path"])
+        with open(res["notebook_path"], "r", encoding="utf-8") as f:
+            nb = json.load(f)
+        assert nb["nbformat"] == 4
+        assert nb["nbformat_minor"] == 5
+        assert nb["metadata"]["eeg_adk"]["run_id"] == run_id
+        assert nb["cells"][0]["cell_type"] == "markdown"
+        assert any(c["cell_type"] == "code" for c in nb["cells"])
+
+        with open(res["memory_path"], "r", encoding="utf-8") as f:
+            mem = json.load(f)
+        assert mem["artifacts"]["notebook"] == f"output/{run_id}/analysis_notebook.ipynb"
+
 
 
 

@@ -2077,6 +2077,56 @@ def test_hitl_blocks_empty_approve_when_needs_clarification(client):
         assert active_obj["hitl_decision"]["feedback"] == "Use event code 1 vs 2 for P300."
 
 
+def test_list_preview_download_and_block_traversal_artifacts(client):
+    import src.web.server as srv
+
+    run_id = "run_artifacts_local"
+    run_dir = os.path.join(srv.OUTPUT_DIR, run_id)
+    os.makedirs(os.path.join(run_dir, "nested"), exist_ok=True)
+    with open(os.path.join(run_dir, "qc_summary.csv"), "w", encoding="utf-8") as f:
+        f.write("subject,drop_pct\nsub-01,4.5\nsub-02,6.1\n")
+    with open(os.path.join(run_dir, "nested", "notes.txt"), "w", encoding="utf-8") as f:
+        f.write("hello artifact\n")
+    with open(os.path.join(run_dir, ".hidden"), "w", encoding="utf-8") as f:
+        f.write("secret")
+
+    # Create a symlink pointing outside run_dir
+    outside_file = os.path.join(srv.OUTPUT_DIR, "outside.txt")
+    with open(outside_file, "w", encoding="utf-8") as f:
+        f.write("outside")
+    os.symlink(outside_file, os.path.join(run_dir, "escape.txt"))
+
+    list_resp = client.get(f"/api/runs/{run_id}/artifacts")
+    assert list_resp.status_code == 200
+    items = list_resp.json()["artifacts"]
+    paths = [i["path"] for i in items]
+    assert "qc_summary.csv" in paths
+    assert "nested/notes.txt" in paths
+    assert ".hidden" not in paths
+    assert "escape.txt" not in paths
+    qc_item = next(i for i in items if i["path"] == "qc_summary.csv")
+    assert qc_item["category"] == "table"
+
+    # CSV preview
+    prev_resp = client.get(f"/api/runs/{run_id}/artifacts/qc_summary.csv?preview=true")
+    assert prev_resp.status_code == 200
+    prev = prev_resp.json()
+    assert prev["columns"] == ["subject", "drop_pct"]
+    assert prev["rows"] == [["sub-01", "4.5"], ["sub-02", "6.1"]]
+    assert prev["truncated"] is False
+
+    # Download attachment
+    dl_resp = client.get(f"/api/runs/{run_id}/artifacts/nested/notes.txt")
+    assert dl_resp.status_code == 200
+    assert "attachment" in dl_resp.headers.get("content-disposition", "")
+    assert dl_resp.text == "hello artifact\n"
+
+    # Traversal and symlink blocked
+    assert client.get(f"/api/runs/{run_id}/artifacts/escape.txt").status_code == 400
+    assert client.get(f"/api/runs/{run_id}/artifacts/%2e%2e/outside.txt").status_code == 400
+    assert client.get(f"/api/runs/{run_id}/artifacts/missing.csv").status_code == 404
+
+
 
 
 

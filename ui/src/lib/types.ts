@@ -88,6 +88,34 @@ export type RunPhase =
   | "completed"
   | "failed";
 
+export type ArtifactCategory =
+  | "table"
+  | "code"
+  | "report"
+  | "plot"
+  | "eeg_derivative"
+  | "other";
+
+export interface RunArtifact {
+  path: string;
+  name: string;
+  size_bytes: number;
+  content_type: string;
+  category: ArtifactCategory;
+  modified_at?: string | null;
+}
+
+export interface ArtifactPreview {
+  path: string;
+  name: string;
+  content_type: string;
+  size_bytes: number;
+  truncated: boolean;
+  text: string;
+  columns?: string[];
+  rows?: string[][];
+}
+
 // ---------------------------------------------------------------------------
 // REST API types
 // ---------------------------------------------------------------------------

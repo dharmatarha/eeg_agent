@@ -15,7 +15,13 @@ import { EegThread } from "@/components/eeg-thread";
 import { RunHistory } from "@/components/run-history";
 import { ReportViewer } from "@/components/report-viewer";
 import { RunSummaryCard } from "@/components/run-summary-card";
-import { deleteRun, getAuthConfig, renameRun } from "@/lib/api";
+import { ArtifactsPanel } from "@/components/artifacts-panel";
+import {
+  deleteRun,
+  getArtifactDownloadUrl,
+  getAuthConfig,
+  renameRun,
+} from "@/lib/api";
 import { CodeTrace } from "@/components/code-trace";
 import { PlotGallery } from "@/components/plot-gallery";
 import {
@@ -23,6 +29,8 @@ import {
   Terminal,
   Image as ImageIcon,
   FileText,
+  FolderOpen,
+  Download,
   Lock,
   Sparkles,
   Pencil,
@@ -85,7 +93,7 @@ function SessionContent() {
   } = useEegSession();
   const effectiveRunId = sessionRunId || routeRunId;
   const [activeTab, setActiveTab] = useState<
-    "summary" | "chat" | "code" | "plots" | "report"
+    "summary" | "chat" | "code" | "plots" | "files" | "report"
   >("chat");
   const [sidebarRefreshKey, setSidebarRefreshKey] = useState(0);
   const [isEditingName, setIsEditingName] = useState(false);
@@ -402,6 +410,19 @@ function SessionContent() {
               )}
             </button>
 
+            {/* Files Tab */}
+            <button
+              onClick={() => setActiveTab("files")}
+              className={`flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-semibold uppercase tracking-wider transition-all duration-200 border whitespace-nowrap focus:outline-none focus-visible:ring-1 focus-visible:ring-indigo-400/50 cursor-pointer ${
+                activeTab === "files"
+                  ? "bg-sky-500/10 text-sky-400 border-sky-500/20 shadow-[0_0_12px_rgba(14,165,233,0.15)]"
+                  : "text-slate-400 hover:text-slate-200 hover:bg-slate-800/40 border-transparent"
+              }`}
+            >
+              <FolderOpen className="w-4 h-4" />
+              Files
+            </button>
+
             {/* Final Report Tab */}
             <button
               onClick={() => {
@@ -470,6 +491,26 @@ function SessionContent() {
 
           {activeTab === "code" && (
             <div className="h-full overflow-y-auto p-6 space-y-4 max-w-5xl mx-auto">
+              {codeBlocks.length > 0 && isFinished && (
+                <div className="flex flex-wrap items-center justify-end gap-2">
+                  <a
+                    href={getArtifactDownloadUrl(effectiveRunId, "analysis_pipeline.py")}
+                    download="analysis_pipeline.py"
+                    className="flex items-center gap-1.5 text-xs px-3 py-1.5 rounded-lg bg-white/5 hover:bg-white/10 text-slate-200 border border-white/10 transition-colors"
+                  >
+                    <Download className="w-3.5 h-3.5" />
+                    Download .py
+                  </a>
+                  <a
+                    href={getArtifactDownloadUrl(effectiveRunId, "analysis_notebook.ipynb")}
+                    download="analysis_notebook.ipynb"
+                    className="flex items-center gap-1.5 text-xs px-3 py-1.5 rounded-lg bg-white/5 hover:bg-white/10 text-slate-200 border border-white/10 transition-colors"
+                  >
+                    <Download className="w-3.5 h-3.5" />
+                    Download .ipynb
+                  </a>
+                </div>
+              )}
               {codeBlocks.length === 0 ? (
                 <div className="flex flex-col items-center justify-center h-64 text-slate-500 text-sm space-y-3">
                   <div
@@ -535,6 +576,12 @@ function SessionContent() {
                   <span>{lastStatusMessage.content}</span>
                 </div>
               )}
+            </div>
+          )}
+
+          {activeTab === "files" && (
+            <div className="h-full overflow-y-auto p-6 max-w-5xl mx-auto">
+              <ArtifactsPanel key={effectiveRunId} runId={effectiveRunId} />
             </div>
           )}
 

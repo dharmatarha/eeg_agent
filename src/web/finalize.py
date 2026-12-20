@@ -771,6 +771,108 @@ def extract_methodology_metadata(
     return baseline
 
 
+def _to_notebook_source(text: str) -> list[str]:
+    """Split text into Jupyter nbformat `source` line strings preserving trailing newlines."""
+    if not text:
+        return []
+    return text.splitlines(keepends=True)
+
+
+def build_analysis_notebook_json(
+    run_id: str,
+    user_directive: str,
+    data_path: str,
+    analysis_plan: str,
+    code_blocks: list[dict],
+    runtime_env: Optional[dict] = None,
+    study_tag: Optional[str] = None,
+) -> str:
+    """Build a valid Jupyter nbformat v4.5 JSON notebook string from code blocks."""
+    header_lines = [
+        f"# EEG Analysis Notebook — `{run_id}`\n\n",
+        f"- **Data Path:** `{data_path or 'N/A'}`\n",
+    ]
+    if study_tag:
+        header_lines.append(f"- **Study Tag:** `{study_tag}`\n")
+    header_lines.append(f"- **Directive:** {user_directive or 'N/A'}\n")
+    if isinstance(runtime_env, dict) and runtime_env:
+        pkgs = runtime_env.get("packages") or {}
+        if isinstance(pkgs, dict) and pkgs:
+            key_versions = ", ".join(
+                f"{k}=={v}" for k, v in list(pkgs.items())[:8] if v
+            )
+            if key_versions:
+                header_lines.append(f"- **Environment:** `{key_versions}`\n")
+    if analysis_plan:
+        excerpt = analysis_plan.strip()
+        if len(excerpt) > 3000:
+            excerpt = excerpt[:3000] + "\n\n... *(truncated; see final_report.md for full plan)*"
+        header_lines.append(f"\n## Analysis Plan\n\n{excerpt}\n")
+
+    cells: list[dict] = [
+        {
+            "cell_type": "markdown",
+            "id": "eeg-header-0",
+            "metadata": {},
+            "source": _to_notebook_source("".join(header_lines)),
+        },
+        {
+            "cell_type": "code",
+            "id": "eeg-setup-1",
+            "execution_count": None,
+            "metadata": {},
+            "outputs": [],
+            "source": _to_notebook_source(
+                "import os\n"
+                "import mne\n\n"
+                "os.environ.setdefault('MNE_MEMMAP_MIN_SIZE', '10M')\n"
+                "mne.set_config('MNE_MEMMAP_MIN_SIZE', '10M')\n"
+                "OUTPUT_DIR = os.environ.get('EEG_OUTPUT_DIR', './output')\n"
+                "os.makedirs(OUTPUT_DIR, exist_ok=True)\n"
+            ),
+        },
+    ]
+
+    for idx, block in enumerate(code_blocks, start=1):
+        code_text = str(block.get("code") or "").strip()
+        if not code_text:
+            continue
+        cells.append(
+            {
+                "cell_type": "code",
+                "id": f"eeg-block-{idx}",
+                "execution_count": None,
+                "metadata": {},
+                "outputs": [],
+                "source": _to_notebook_source(code_text + "\n"),
+            }
+        )
+
+    notebook = {
+        "nbformat": 4,
+        "nbformat_minor": 5,
+        "metadata": {
+            "kernelspec": {
+                "display_name": "Python 3",
+                "language": "python",
+                "name": "python3",
+            },
+            "language_info": {
+                "name": "python",
+                "version": "3.11",
+                "file_extension": ".py",
+                "mimetype": "text/x-python",
+            },
+            "eeg_adk": {
+                "run_id": run_id,
+                "study_tag": study_tag,
+            },
+        },
+        "cells": cells,
+    }
+    return json.dumps(notebook, indent=2)
+
+
 def finalize_run(
     app,
     config: dict,
@@ -852,6 +954,7 @@ def finalize_run(
     # --- Compile successful code blocks into analysis_pipeline.py ---
     executed_code_blocks = state_data.get("executed_code_blocks", [])
     successful_code = []
+    successful_block_dicts: list[dict] = []
     prev_code = None
 
     for idx, block in enumerate(executed_code_blocks):
@@ -866,8 +969,10 @@ def finalize_run(
                     else f"# --- Code Block {idx + 1} ---"
                 )
                 successful_code.append(f"{header}\n{code}\n")
+                successful_block_dicts.append(block)
 
     pipeline_path = None
+    notebook_path = None
     if successful_code:
         pipeline_path = os.path.join(output_dir, "analysis_pipeline.py")
         with open(pipeline_path, "w", encoding="utf-8") as f_py:
@@ -882,6 +987,19 @@ def finalize_run(
             f_py.write("mne.set_config('MNE_MEMMAP_MIN_SIZE', '10M')\n\n")
             f_py.write("\n".join(successful_code))
         logger.info("Saved successful analysis pipeline script to %s", pipeline_path)
+
+        notebook_json = build_analysis_notebook_json(
+            run_id=thread_id,
+            user_directive=directive,
+            data_path=state_data.get("data_path", ""),
+            analysis_plan=state_data.get("analysis_plan", ""),
+            code_blocks=successful_block_dicts,
+            runtime_env=state_data.get("runtime_env"),
+        )
+        notebook_path = os.path.join(output_dir, "analysis_notebook.ipynb")
+        with open(notebook_path, "w", encoding="utf-8") as f_nb:
+            f_nb.write(notebook_json)
+        logger.info("Saved reproducible Jupyter notebook to %s", notebook_path)
 
     clean_name = run_name.strip() if isinstance(run_name, str) and run_name.strip() else None
     should_use_llm = (not src_config.is_testing) if use_llm_summary is None else use_llm_summary
@@ -1028,6 +1146,11 @@ def finalize_run(
                     if successful_code
                     else None
                 ),
+                "notebook": (
+                    f"output/{thread_id}/analysis_notebook.ipynb"
+                    if notebook_path
+                    else None
+                ),
                 "report": f"output/{thread_id}/final_report.md",
                 "plots": [f"output/{thread_id}/{fn}" for fn in plot_files],
             },
@@ -1042,6 +1165,7 @@ def finalize_run(
         "output_dir": output_dir,
         "report_path": report_path,
         "pipeline_path": pipeline_path,
+        "notebook_path": notebook_path,
         "plot_files": plot_files,
         "memory_path": memory_path,
         "name": clean_name,
