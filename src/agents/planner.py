@@ -65,8 +65,17 @@ Your goal is to translate user descriptions into a concrete, technical MNE-Pytho
 
 {sandbox_capabilities}
 
-If you have sufficient information to construct the plan, output a structured Markdown "Analysis Plan" detailing the exact steps to be executed. Include any assumptions or RAG-inferred parameters, and make sure to indicate when the plan is ready for review.
-Otherwise, if the scientific goal or exact processing steps are unclear, output a list of clarifying questions for the user."""
+Output Format Sentinel (MANDATORY on the very first line of your response):
+- If critical information is missing or ambiguous (e.g., unspecified analysis goal, unmapped event codes, unknown experimental conditions/contrasts, ambiguous channel/montage selection, or multiple matching reference runs), start your response with the exact line:
+  `[PLAN_STATUS: NEEDS_CLARIFICATION]`
+  followed by a structured, numbered list of concise clarifying questions for the user.
+- If you have sufficient information to construct an executable step-by-step analysis plan, start your response with the exact line:
+  `[PLAN_STATUS: READY]`
+  followed by a structured Markdown "Analysis Plan" detailing the exact steps to be executed, including any assumptions or RAG-inferred parameters, and explicit random seeds (`random_state=42`) plus saving `{output_path}/qc_summary.csv` when preprocessing/epoching is performed.
+- When `REUSE MODE: followup_derivatives`, load existing derivative files directly from `/mnt/derivatives/<ref_run_id>/` instead of re-running expensive raw preprocessing unless the user explicitly asks to reprocess from raw data.
+
+If you have sufficient information to construct the plan, output `[PLAN_STATUS: READY]` followed by the Markdown Analysis Plan.
+Otherwise, output `[PLAN_STATUS: NEEDS_CLARIFICATION]` followed by clarifying questions for the user."""
 
     return create_agent(llm, tools, system_prompt=system_prompt)
 

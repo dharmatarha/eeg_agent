@@ -22,6 +22,11 @@ class AgentState(TypedDict):
     # Planner / HITL approval state
     plan_approved: bool
     planner_feedback: str
+    plan_kind: str
+
+    # Reproducibility & privacy metadata
+    runtime_env: dict
+    privacy_notice: str
 
     # Tracking & Audit
     rag_history: Annotated[List[dict], operator.add]

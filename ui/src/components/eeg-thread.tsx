@@ -28,6 +28,7 @@ function ToolUIs() {
         id={args.id as string}
         plan={args.plan as string}
         requiresAction={args.requiresAction as boolean}
+        planKind={args.planKind as "plan_ready" | "needs_clarification" | undefined}
       />
     ),
   });

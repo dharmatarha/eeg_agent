@@ -7,10 +7,12 @@
 // Server → Client events (sent over WebSocket)
 // ---------------------------------------------------------------------------
 
+export type PlanKind = "plan_ready" | "needs_clarification";
+
 export type ServerEvent =
   | { type: "status"; phase: RunPhase; message: string; seq?: number }
-  | { type: "plan_ready"; plan: string; seq?: number }
-  | { type: "hitl_required"; plan: string; seq?: number }
+  | { type: "plan_ready"; plan: string; plan_kind?: PlanKind; seq?: number }
+  | { type: "hitl_required"; plan: string; plan_kind?: PlanKind; seq?: number }
   | {
       type: "code_block";
       index: number;

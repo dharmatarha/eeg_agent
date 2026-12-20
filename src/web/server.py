@@ -390,6 +390,14 @@ async def lifespan(app: FastAPI):
         yield
     finally:
         await _flush_active_run_on_shutdown()
+        if active_run is not None:
+            t = active_run.get("task")
+            if t is not None and hasattr(t, "done") and not t.done():
+                t.cancel()
+                try:
+                    await asyncio.wait_for(asyncio.gather(t, return_exceptions=True), timeout=3.0)
+                except asyncio.TimeoutError:
+                    pass
         close_default_checkpointer()
 
 app = FastAPI(
@@ -1033,13 +1041,23 @@ async def run_execution_loop(run_id: str, resume_from_hitl: bool = False):
                         run["reference_run_ids"] = ref_ids
                         update_run_reference_lineage(DB_PATH, run_id, ref_ids[0], ref_ids)
 
-                await broadcast_event({"type": "plan_ready", "plan": plan_text})
+                await broadcast_event({
+                    "type": "plan_ready",
+                    "plan": plan_text,
+                    "plan_kind": state_after_plan.values.get("plan_kind") or "plan_ready",
+                })
+                plan_kind = state_after_plan.values.get("plan_kind") or "plan_ready"
+                run["plan_kind"] = plan_kind
 
                 # --- Phase 2: HITL — wait for user decision ---
                 run["hitl_event"].clear()
                 run["phase"] = RunPhase.AWAITING_HITL
                 update_run_status(DB_PATH, run_id, RunPhase.AWAITING_HITL.value)
-                await broadcast_event({"type": "hitl_required", "plan": plan_text})
+                await broadcast_event({
+                    "type": "hitl_required",
+                    "plan": plan_text,
+                    "plan_kind": plan_kind,
+                })
             else:
                 skip_initial_plan = False
 
@@ -1307,9 +1325,12 @@ async def run_execution_loop(run_id: str, resume_from_hitl: bool = False):
 
     except asyncio.CancelledError:
         logger.warning("Run %s background task was cancelled.", run_id)
-        ok_code_count, plot_count = await asyncio.to_thread(
-            _persist_partial_run_artifacts, graph_app, run_id, cb
-        )
+        if entered_phase_3:
+            ok_code_count, plot_count = await asyncio.to_thread(
+                _persist_partial_run_artifacts, graph_app, run_id, cb
+            )
+        else:
+            ok_code_count, plot_count = 0, 0
         fallback_summary = build_fallback_summary(
             directive=run["directive"],
             data_path=run["container_data_path"],
@@ -1483,6 +1504,7 @@ async def create_run(req: CreateRunRequest):
             "is_approved": False,
             "plan_approved": False,
             "planner_feedback": "",
+            "plan_kind": "plan_ready",
             "rag_history": [],
             "executed_code_blocks": [],
         }
@@ -1501,6 +1523,7 @@ async def create_run(req: CreateRunRequest):
             "reference_run_id": primary_ref_id,
             "reference_run_ids": resolved_ref_ids,
             "is_template": False,
+            "plan_kind": "plan_ready",
             "initial_state": initial_state,
             "phase": RunPhase.INGEST,
             "graph_app": None,
@@ -1800,6 +1823,7 @@ def _hydrate_non_active_run_state(resolved_id: str, run_dir: str) -> Optional[di
                 "reference_run_name": hitl_ref_names.get(hitl_ref_id) if hitl_ref_id else None,
                 "reference_run_names": hitl_ref_names,
                 "reuse_mode": state_values.get("reuse_mode") or "adapt_to_dataset",
+                "plan_kind": state_values.get("plan_kind") or "plan_ready",
                 "phase": RunPhase.AWAITING_HITL.value,
                 "state": state_values,
                 "interrupted": False,
@@ -1889,6 +1913,7 @@ async def get_run_state(run_id: str):
             "reference_run_name": ref_names.get(ref_id) if ref_id else None,
             "reference_run_names": ref_names,
             "reuse_mode": active_run.get("reuse_mode") or "adapt_to_dataset",
+            "plan_kind": active_run.get("plan_kind") or "plan_ready",
             "phase": active_run["phase"],
             "state": {
                 "user_directive": active_run.get("directive", ""),
@@ -2104,6 +2129,17 @@ def _accept_hitl_decision(run: dict, decision: Any, feedback: Any) -> tuple[bool
         return False, 409, "Run is not currently awaiting user decision."
 
     clean_feedback = (feedback or "").strip()
+    if (
+        decision == "approve"
+        and not clean_feedback
+        and run.get("plan_kind") == "needs_clarification"
+    ):
+        return (
+            False,
+            409,
+            "Planner requested clarification before generating a plan. Please answer the questions or submit revision feedback first.",
+        )
+
     if decision == "reject":
         run["phase"] = RunPhase.FAILED
     elif clean_feedback:
@@ -2183,6 +2219,7 @@ async def _rehydrate_hitl_run(resolved_id: str) -> Optional[dict]:
         "reference_run_id": primary_ref_id,
         "reference_run_ids": ref_ids,
         "reuse_mode": state_values.get("reuse_mode") or "adapt_to_dataset",
+        "plan_kind": state_values.get("plan_kind") or "plan_ready",
         "is_template": bool(run_record.get("is_template", False)),
         "initial_state": dict(state_values),
         "phase": RunPhase.AWAITING_HITL,
@@ -2190,8 +2227,18 @@ async def _rehydrate_hitl_run(resolved_id: str) -> Optional[dict]:
         "graph_config": graph_config,
         "task": None,
         "event_log": [
-            {"type": "plan_ready", "plan": plan_text, "seq": 1},
-            {"type": "hitl_required", "plan": plan_text, "seq": 2},
+            {
+                "type": "plan_ready",
+                "plan": plan_text,
+                "plan_kind": state_values.get("plan_kind") or "plan_ready",
+                "seq": 1,
+            },
+            {
+                "type": "hitl_required",
+                "plan": plan_text,
+                "plan_kind": state_values.get("plan_kind") or "plan_ready",
+                "seq": 2,
+            },
         ],
         "event_lock": asyncio.Lock(),
         "event_seq": 2,

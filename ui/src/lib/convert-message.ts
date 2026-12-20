@@ -39,6 +39,7 @@ export function convertMessage(message: EegMessage): ThreadMessageLike {
               id: message.id,
               plan: message.content,
               requiresAction: eventType === "hitl_required",
+              planKind: (meta.planKind as string) || "plan_ready",
             },
           },
         ],

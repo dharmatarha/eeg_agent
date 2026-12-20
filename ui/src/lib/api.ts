@@ -6,6 +6,7 @@ import type {
   BrowseResponse,
   CreateRunRequest,
   CreateRunResponse,
+  PlanKind,
   ReuseMode,
   RunMemoryPreview,
   RunSummary,
@@ -22,12 +23,14 @@ export interface RunStateResponse {
   reference_run_name?: string | null;
   reference_run_names?: Record<string, string>;
   reuse_mode?: ReuseMode;
+  plan_kind?: PlanKind;
   phase: string;
   state?: {
     user_directive?: string;
     data_path?: string;
     raw_metadata?: string;
     analysis_plan?: string;
+    plan_kind?: PlanKind;
     plan_approved?: boolean;
     executed_code_blocks?: Array<{
       code: string;

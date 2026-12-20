@@ -16,7 +16,12 @@ def test_planner_node(mock_get_planner):
     state = {"user_directive": "Clean data", "data_path": "/data/test.fif"}
     result = planner_node(state)
     
-    assert result == {"analysis_plan": mock_message.content, "rag_history": [], "planner_feedback": ""}
+    assert result == {
+        "analysis_plan": mock_message.content,
+        "plan_kind": "plan_ready",
+        "rag_history": [],
+        "planner_feedback": "",
+    }
     mock_get_planner.assert_called_with(thread_id=None)
     
     # Test with config containing thread_id
@@ -65,7 +70,12 @@ def test_planner_node_retry_on_malformed(mock_get_planner):
     result = planner_node(state)
     
     assert mock_agent.invoke.call_count == 3
-    assert result == {"analysis_plan": msg3.content, "rag_history": [], "planner_feedback": ""}
+    assert result == {
+        "analysis_plan": msg3.content,
+        "plan_kind": "plan_ready",
+        "rag_history": [],
+        "planner_feedback": "",
+    }
 
 @patch("src.graph.workflow.get_planner_agent")
 def test_planner_node_retry_exhausted(mock_get_planner):
@@ -369,7 +379,12 @@ def test_planner_node_retry_on_repetition_and_length(mock_get_planner):
     result = planner_node(state)
     
     assert mock_agent.invoke.call_count == 3
-    assert result == {"analysis_plan": msg3.content, "rag_history": [], "planner_feedback": ""}
+    assert result == {
+        "analysis_plan": msg3.content,
+        "plan_kind": "plan_ready",
+        "rag_history": [],
+        "planner_feedback": "",
+    }
 
 def test_approval_router():
     from src.graph.workflow import approval_router

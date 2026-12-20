@@ -2041,6 +2041,42 @@ def test_awaiting_hitl_survives_restart_and_rehydrates_on_state_and_hitl(client)
         server.active_run = None
 
 
+def test_hitl_blocks_empty_approve_when_needs_clarification(client):
+    import src.web.server as srv
+
+    run_id = "run_clarify_gate"
+    active_obj = {
+        "run_id": run_id,
+        "timestamp": "2026-12-20T00:00:00",
+        "directive": "Analyze my data",
+        "container_data_path": "/mnt/data/sample.fif",
+        "phase": srv.RunPhase.AWAITING_HITL,
+        "plan_kind": "needs_clarification",
+        "hitl_event": asyncio.Event(),
+        "hitl_decision": None,
+        "graph_app": None,
+        "graph_config": None,
+    }
+    with patch.object(srv, "active_run", active_obj):
+        # Bare approve must be rejected with 409
+        resp_blocked = client.post(
+            f"/api/runs/{run_id}/hitl",
+            json={"decision": "approve"},
+        )
+        assert resp_blocked.status_code == 409
+        assert "clarification" in resp_blocked.json()["detail"].lower()
+        assert active_obj["hitl_decision"] is None
+
+        # Providing answers/feedback proceeds back to planning
+        resp_ok = client.post(
+            f"/api/runs/{run_id}/hitl",
+            json={"decision": "approve", "feedback": "Use event code 1 vs 2 for P300."},
+        )
+        assert resp_ok.status_code == 200
+        assert active_obj["phase"] == srv.RunPhase.PLANNING
+        assert active_obj["hitl_decision"]["feedback"] == "Use event code 1 vs 2 for P300."
+
+
 
 
 
