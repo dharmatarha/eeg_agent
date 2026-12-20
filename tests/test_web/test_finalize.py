@@ -655,6 +655,41 @@ class TestFinalizeRun:
         assert "`mne==1.9.0`" in report
         assert "`qc_summary.csv`" in report
 
+    def test_canonical_ast_pruning_drops_superseded_iteration_and_keeps_shared_helper(
+        self, mock_app_and_state, tmp_path
+    ):
+        app, state = mock_app_and_state
+        run_id = "test_run_ast_prune_020"
+        state["retry_count"] = 1
+        state["executed_code_blocks"] = [
+            {"code": "HELPER_SCALE = 1e6", "logs": "", "error": False, "iteration": 1},
+            {"code": "raw = mne.io.read_raw_fif('/mnt/data/old.fif')\nprint('old_branch')", "logs": "", "error": False, "iteration": 1},
+            {"code": "broken(", "logs": "SyntaxError", "error": True, "iteration": 1},
+            {"code": "raw = mne.io.read_raw_fif('/mnt/data/new.fif')\nprint(raw.info['sfreq'] * HELPER_SCALE)", "logs": "ok", "error": False, "iteration": 2},
+        ]
+        res = finalize_run(
+            app,
+            {"configurable": {"thread_id": run_id}},
+            run_id,
+            "AST prune test",
+            output_base_dir=str(tmp_path),
+        )
+        pipeline_code = open(res["pipeline_path"], "r", encoding="utf-8").read()
+        assert "HELPER_SCALE = 1e6" in pipeline_code
+        assert "new.fif" in pipeline_code
+        assert "old_branch" not in pipeline_code
+        assert "broken(" not in pipeline_code
+
+        nb = json.load(open(res["notebook_path"], "r", encoding="utf-8"))
+        nb_code = "\n".join("".join(c["source"]) for c in nb["cells"] if c["cell_type"] == "code")
+        assert "HELPER_SCALE = 1e6" in nb_code
+        assert "new.fif" in nb_code
+        assert "old_branch" not in nb_code
+
+        # Full execution trace remains in final_report.md
+        report_text = open(res["report_path"], "r", encoding="utf-8").read()
+        assert "old_branch" in report_text
+
 
 
 

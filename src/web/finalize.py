@@ -11,6 +11,7 @@ import io
 import os
 import re
 import base64
+import ast
 import hashlib
 import json
 import logging
@@ -27,6 +28,117 @@ AUDIT_APPENDIX_MARKER = "<!-- AUDIT_APPENDIX_START -->"
 _ANSI_ESCAPE_RE = re.compile(r"\x1b\[[0-9;?]*[A-Za-z]|\x1b\][^\x07]*(?:\x07|\x1b\\)")
 MAX_REPORT_LOG_CHARS = 20000
 METHODOLOGY_SCHEMA_VERSION = 2
+
+
+def _extract_ast_load_store(code: str) -> tuple[set[str], set[str], bool]:
+    """
+    Return `(stored_names, loaded_names, is_restart)` via Python AST inspection.
+
+    `is_restart` is True when a block re-reads a raw EEG dataset (`read_raw*` or
+    `read_raw_bids`), indicating a fresh pipeline branch when appearing in a later iteration.
+    """
+    tree = ast.parse(code)
+    stored: set[str] = set()
+    loaded: set[str] = set()
+    is_restart = False
+
+    for node in ast.walk(tree):
+        if isinstance(node, ast.Import):
+            for alias in node.names:
+                stored.add((alias.asname or alias.name.split(".")[0]).strip())
+        elif isinstance(node, ast.ImportFrom):
+            for alias in node.names:
+                if alias.name != "*":
+                    stored.add((alias.asname or alias.name).strip())
+        elif isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef)):
+            stored.add(node.name)
+        elif isinstance(node, ast.Name):
+            if isinstance(node.ctx, (ast.Store, ast.Del)):
+                stored.add(node.id)
+            elif isinstance(node.ctx, ast.Load):
+                loaded.add(node.id)
+        elif isinstance(node, ast.Call):
+            fname = ""
+            if isinstance(node.func, ast.Name):
+                fname = node.func.id
+            elif isinstance(node.func, ast.Attribute):
+                fname = node.func.attr
+            if fname.startswith("read_raw"):
+                is_restart = True
+
+    # Exclude names that are only defined and used locally within this same block
+    external_loads = loaded - stored
+    return stored, external_loads, is_restart
+
+
+def _select_canonical_code_blocks(executed_code_blocks: list[dict]) -> list[tuple[int, dict]]:
+    """
+    Select the clean canonical sequence of `(orig_index_1based, block)` entries
+    for `analysis_pipeline.py` and `analysis_notebook.ipynb`.
+
+    Prunes failed blocks, consecutive duplicates, and superseded Critic-rejected
+    iterations when a later iteration restarts independently (using AST Load/Store
+    dependency tracking to keep any earlier setup/helper blocks still referenced).
+    """
+    ok_entries: list[tuple[int, dict]] = []
+    prev_code: Optional[str] = None
+    for idx, block in enumerate(executed_code_blocks or []):
+        if block.get("error", False):
+            continue
+        code = str(block.get("code") or "").strip()
+        if not code or code == prev_code:
+            continue
+        prev_code = code
+        ok_entries.append((idx + 1, block))
+
+    if len(ok_entries) <= 1:
+        return ok_entries
+
+    # Parse AST metadata conservatively (unparseable blocks are always retained)
+    parsed: list[tuple[set[str], set[str], bool, bool]] = []
+    for _, block in ok_entries:
+        code = str(block.get("code") or "").strip()
+        try:
+            stored, loaded, is_restart = _extract_ast_load_store(code)
+            parsed.append((stored, loaded, is_restart, True))
+        except SyntaxError:
+            parsed.append((set(), set(), False, False))
+
+    iterations = [b.get("iteration") for _, b in ok_entries]
+    has_multiple_iters = len({it for it in iterations if it is not None}) > 1
+    max_iter = max((it for it in iterations if it is not None), default=None)
+
+    if not has_multiple_iters or max_iter is None:
+        return ok_entries
+
+    # Check whether the final iteration contains an independent pipeline restart (`read_raw*`)
+    final_indices = [i for i, (_, b) in enumerate(ok_entries) if b.get("iteration") == max_iter]
+    if not final_indices:
+        return ok_entries
+    final_restarts = any(parsed[i][2] for i in final_indices)
+    if not final_restarts:
+        # Later iteration builds incrementally on earlier stateful kernel variables
+        return ok_entries
+
+    kept_flags = [False] * len(ok_entries)
+    needed_names: set[str] = set()
+    final_set = set(final_indices)
+
+    # Walk backwards tracking live symbols so a redefined symbol in Iteration 2
+    # (e.g. `raw = read_raw_fif(...)`) satisfies later blocks without pulling in Iteration 1.
+    for i in range(len(ok_entries) - 1, -1, -1):
+        stored, loaded, _, parse_ok = parsed[i]
+        if i in final_set:
+            kept_flags[i] = True
+            needed_names -= stored
+            needed_names.update(loaded)
+        elif not parse_ok or (stored & needed_names):
+            kept_flags[i] = True
+            needed_names -= stored
+            needed_names.update(loaded)
+
+    selected = [ok_entries[i] for i, keep in enumerate(kept_flags) if keep]
+    return selected or ok_entries
 
 
 def _sanitize_docstring_text(text: str) -> str:
@@ -979,25 +1091,24 @@ def finalize_run(
             except OSError as e:
                 logger.warning("Could not read disk plot %s: %s", fpath, e)
 
-    # --- Compile successful code blocks into analysis_pipeline.py ---
+    # --- Compile canonical successful code blocks into analysis_pipeline.py & analysis_notebook.ipynb ---
     executed_code_blocks = state_data.get("executed_code_blocks", [])
+    canonical_entries = _select_canonical_code_blocks(executed_code_blocks)
     successful_code = []
-    successful_block_dicts: list[dict] = []
-    prev_code = None
+    canonical_blocks: list[dict] = []
 
-    for idx, block in enumerate(executed_code_blocks):
-        if not block.get("error", False):
-            code = block.get("code", "").strip()
-            if code and code != prev_code:
-                prev_code = code
-                iteration = block.get("iteration")
-                header = (
-                    f"# --- Iteration {iteration}, Code Block {idx + 1} ---"
-                    if iteration
-                    else f"# --- Code Block {idx + 1} ---"
-                )
-                successful_code.append(f"{header}\n{code}\n")
-                successful_block_dicts.append(block)
+    for orig_idx, block in canonical_entries:
+        code = str(block.get("code") or "").strip()
+        if not code:
+            continue
+        iteration = block.get("iteration")
+        header = (
+            f"# --- Iteration {iteration}, Code Block {orig_idx} ---"
+            if iteration
+            else f"# --- Code Block {orig_idx} ---"
+        )
+        successful_code.append(f"{header}\n{code}\n")
+        canonical_blocks.append(block)
 
     pipeline_path = None
     notebook_path = None
@@ -1009,7 +1120,7 @@ def finalize_run(
             f_py.write(f"Session Thread ID: {_sanitize_docstring_text(thread_id)}\n")
             f_py.write(f"User Directive: {_sanitize_docstring_text(directive)}\n")
             if state_data.get("retry_count", 0) > 0:
-                f_py.write("Note: Earlier iterations' non-duplicate successful blocks are retained for stateful variable continuity.\n")
+                f_py.write("Note: Canonical blocks selected via AST dependency analysis; full execution trace is preserved in final_report.md.\n")
             f_py.write('"""\n\n')
             f_py.write("import mne\n")
             f_py.write("mne.set_config('MNE_MEMMAP_MIN_SIZE', '10M')\n\n")
@@ -1021,7 +1132,7 @@ def finalize_run(
             user_directive=directive,
             data_path=state_data.get("data_path", ""),
             analysis_plan=state_data.get("analysis_plan", ""),
-            code_blocks=successful_block_dicts,
+            code_blocks=canonical_blocks,
             runtime_env=state_data.get("runtime_env"),
         )
         notebook_path = os.path.join(output_dir, "analysis_notebook.ipynb")
