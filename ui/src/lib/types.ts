@@ -13,6 +13,7 @@ export type ServerEvent =
   | { type: "status"; phase: RunPhase; message: string; seq?: number }
   | { type: "plan_ready"; plan: string; plan_kind?: PlanKind; seq?: number }
   | { type: "hitl_required"; plan: string; plan_kind?: PlanKind; seq?: number }
+  | { type: "privacy_notice"; message: string; redacted_fields?: string[]; seq?: number }
   | {
       type: "code_block";
       index: number;

@@ -1,7 +1,7 @@
 import json
 import os
 
-_EEG_EXTENSIONS = (".fif", ".set", ".edf", ".vhdr", ".bdf")
+_EEG_EXTENSIONS = (".fif", ".set", ".edf", ".vhdr", ".bdf", ".cnt", ".cdt", ".xdf", ".mff")
 _IGNORED_SCAN_DIRS = {"derivatives", "tmp"}
 
 

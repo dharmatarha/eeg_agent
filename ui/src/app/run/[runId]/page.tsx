@@ -37,6 +37,7 @@ import {
   Check,
   X,
   Trash2,
+  ShieldAlert,
 } from "lucide-react";
 
 // Phase badge styling
@@ -91,6 +92,8 @@ function SessionContent() {
     referenceRunName,
     referenceRunNames,
     reuseMode,
+    privacyNotice,
+    dismissPrivacyNotice,
     setRunName,
     setRunSummary,
     setIsTemplate,
@@ -333,6 +336,23 @@ function SessionContent() {
                 Confirm Delete
               </button>
             </div>
+          </div>
+        )}
+
+        {privacyNotice && (
+          <div className="border-b border-amber-500/25 bg-amber-950/35 px-6 py-2.5 flex items-start justify-between gap-3 text-xs text-amber-200">
+            <div className="flex items-start gap-2 min-w-0">
+              <ShieldAlert className="w-4 h-4 text-amber-400 shrink-0 mt-0.5" />
+              <span>{privacyNotice}</span>
+            </div>
+            <button
+              type="button"
+              onClick={dismissPrivacyNotice}
+              aria-label="Dismiss privacy notice"
+              className="p-0.5 rounded hover:bg-white/10 text-amber-300 shrink-0 cursor-pointer"
+            >
+              <X className="w-3.5 h-3.5" />
+            </button>
           </div>
         )}
 

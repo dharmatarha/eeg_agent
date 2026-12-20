@@ -26,6 +26,7 @@ export interface RunStateResponse {
   reference_run_names?: Record<string, string>;
   reuse_mode?: ReuseMode;
   plan_kind?: PlanKind;
+  privacy_notice?: string | null;
   phase: string;
   state?: {
     user_directive?: string;
@@ -33,6 +34,7 @@ export interface RunStateResponse {
     raw_metadata?: string;
     analysis_plan?: string;
     plan_kind?: PlanKind;
+    privacy_notice?: string | null;
     plan_approved?: boolean;
     executed_code_blocks?: Array<{
       code: string;

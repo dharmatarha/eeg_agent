@@ -133,3 +133,42 @@ def test_bids_inspector_discovers_uppercase_eeg_extensions(mock_read_raw, tmp_pa
 
     res = json.loads(bids_inspector.invoke({"bids_root": "/mnt/data/upper_bids"}))
     assert res["representative_metadata"]["file_path"] == "/mnt/data/upper_bids/sub-01/eeg/sub-01_task-rest_eeg.EDF"
+
+
+@patch("mne.io.read_raw_egi")
+def test_bids_inspector_summarizes_sidecars_scrubs_phi_and_handles_mff(
+    mock_read_egi, tmp_path, monkeypatch
+):
+    monkeypatch.setenv("EEG_DATA_DIR", str(tmp_path))
+    bids_dir = tmp_path / "mff_bids"
+    sub = bids_dir / "sub-01" / "eeg"
+    mff_dir = sub / "sub-01_task-oddball_eeg.mff"
+    mff_dir.mkdir(parents=True)
+    (mff_dir / "info.xml").write_text("<info/>")
+    (bids_dir / "dataset_description.json").write_text('{"Name": "MFF Study"}')
+    (bids_dir / "participants.tsv").write_text(
+        "participant_id\tage\tgroup\temail\nsub-01\t24\tcontrol\talice@example.com\nsub-02\t30\tpatient\tbob@example.com\n"
+    )
+    (sub / "sub-01_task-oddball_events.tsv").write_text(
+        "onset\tduration\ttrial_type\n1.0\t0.2\tstandard\n2.5\t0.2\ttarget\n"
+    )
+    (sub / "sub-01_task-oddball_channels.tsv").write_text(
+        "name\ttype\tstatus\nCz\tEEG\tgood\nFz\tEEG\tbad\nEOG1\tEOG\tgood\n"
+    )
+
+    mock_raw = MagicMock()
+    mock_raw.ch_names = ["Cz", "Fz", "EOG1"]
+    mock_raw.info = {"sfreq": 500.0, "subject_info": {"first_name": "Alice", "sex": 2}}
+    mock_raw.annotations = None
+    mock_read_egi.return_value = mock_raw
+
+    res = json.loads(bids_inspector.invoke({"bids_root": "/mnt/data/mff_bids"}))
+    assert res["representative_metadata"]["file_path"] == "/mnt/data/mff_bids/sub-01/eeg/sub-01_task-oddball_eeg.mff"
+    assert res["participants_summary"]["n_rows"] == 2
+    assert "email" not in res["participants_summary"]["columns"]
+    assert "email" in res["participants_summary"]["redacted_columns"]
+    assert res["representative_events_summary"]["n_events"] == 2
+    assert res["representative_events_summary"]["top_event_counts"] == {"standard": 1, "target": 1}
+    assert res["representative_channels_summary"]["bad_channel_count"] == 1
+    assert res["privacy_notice"]
+    mock_raw.close.assert_called_once()

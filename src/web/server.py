@@ -433,7 +433,7 @@ app.add_middleware(
 )
 
 # EEG file extensions we surface in the browser
-EEG_EXTENSIONS = {".fif", ".set", ".edf", ".bdf", ".vhdr"}
+EEG_EXTENSIONS = {".fif", ".set", ".edf", ".bdf", ".vhdr", ".cnt", ".cdt", ".xdf", ".mff"}
 MAX_EVENT_LOG_PLOT_BYTES = 32 * 1024 * 1024
 
 
@@ -645,6 +645,16 @@ def _build_file_tree(base_path: str, rel_prefix: str = "") -> list[dict]:
         rel_path = os.path.join(rel_prefix, item) if rel_prefix else item
 
         if os.path.isdir(full_path):
+            if item.lower().endswith(".mff"):
+                entries.append(
+                    {
+                        "name": item,
+                        "path": rel_path,
+                        "type": "file",
+                        "is_bids": False,
+                    }
+                )
+                continue
             children = _build_file_tree(full_path, rel_path)
             # Check BIDS markers
             is_bids = os.path.exists(
@@ -787,7 +797,7 @@ def _extract_metadata(data_path: str, container_data_path: str) -> tuple[str, bo
         from src.tools.bids_inspector import bids_inspector
 
         raw_metadata = bids_inspector.invoke({"bids_root": data_path})
-    elif os.path.isdir(data_path):
+    elif os.path.isdir(data_path) and not data_path.lower().endswith(".mff"):
         logger.info("Directory detected at %s. Scanning contents recursively...", data_path)
         raw_metadata = scan_non_bids_directory(
             data_path,
@@ -1053,6 +1063,21 @@ async def run_execution_loop(run_id: str, resume_from_hitl: bool = False):
                     _extract_metadata, run["data_path"], run["container_data_path"]
                 )
                 run["initial_state"]["raw_metadata"] = raw_metadata
+                try:
+                    parsed_meta = json.loads(raw_metadata) if isinstance(raw_metadata, str) else {}
+                except Exception:
+                    parsed_meta = {}
+                if isinstance(parsed_meta, dict) and parsed_meta.get("privacy_notice"):
+                    notice = str(parsed_meta["privacy_notice"])
+                    run["privacy_notice"] = notice
+                    run["initial_state"]["privacy_notice"] = notice
+                    await broadcast_event(
+                        {
+                            "type": "privacy_notice",
+                            "message": notice,
+                            "redacted_fields": parsed_meta.get("redacted_phi_fields") or [],
+                        }
+                    )
             except Exception as e:
                 logger.error("Metadata extraction failed for run %s: %s", run_id, e)
                 update_run_status(
@@ -2035,6 +2060,7 @@ async def get_run_state(run_id: str):
             "reference_run_names": ref_names,
             "reuse_mode": active_entry.get("reuse_mode") or "adapt_to_dataset",
             "plan_kind": active_entry.get("plan_kind") or "plan_ready",
+            "privacy_notice": active_entry.get("privacy_notice"),
             "phase": active_entry["phase"],
             "state": {
                 "user_directive": active_entry.get("directive", ""),

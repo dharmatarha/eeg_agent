@@ -111,14 +111,21 @@ def dataset_explorer(action: str, path: str, pattern: str = None, max_bytes: int
             return json.dumps({"error": f"Path is not a valid directory: {path}"})
             
         eeg_files = []
-        extensions = (".fif", ".set", ".edf", ".vhdr", ".bdf")
+        extensions = (".fif", ".set", ".edf", ".vhdr", ".bdf", ".cnt", ".cdt")
         
-        for root, _, files in os.walk(resolved_path):
+        for root, dirs, files in os.walk(resolved_path):
             # Skip derivatives and temporary directories relative to the search path
             rel_root = os.path.relpath(root, resolved_path)
             parts = rel_root.split(os.sep)
             if "derivatives" in parts or "tmp" in parts:
+                dirs[:] = []
                 continue
+            for d in list(dirs):
+                if d.lower().endswith(".mff"):
+                    full_mff = os.path.join(root, d)
+                    if not pattern or fnmatch.fnmatch(d, pattern):
+                        eeg_files.append(full_mff)
+                    dirs.remove(d)
             for f in files:
                 if pattern:
                     if fnmatch.fnmatch(f, pattern):
@@ -143,8 +150,10 @@ def dataset_explorer(action: str, path: str, pattern: str = None, max_bytes: int
             rel_name = os.path.relpath(f_path, resolved_path)
             raw = None
             try:
+                from src.tools.metadata_extractor import _open_eeg_header
+
                 # read with preload=False is fast and memory safe
-                raw = mne.io.read_raw(f_path, preload=False, verbose='ERROR')
+                raw = _open_eeg_header(f_path)
                 return (
                     rel_name,
                     {

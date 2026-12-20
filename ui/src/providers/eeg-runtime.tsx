@@ -56,6 +56,8 @@ interface EegSessionContext {
   referenceRunNames: Record<string, string>;
   reuseMode: ReuseMode;
   planKind: PlanKind;
+  privacyNotice: string | null;
+  dismissPrivacyNotice: () => void;
   planRejected: boolean;
   setRunName: (name: string | null) => void;
   setRunSummary: (summary: string | null) => void;
@@ -89,6 +91,8 @@ const SessionCtx = createContext<EegSessionContext>({
   referenceRunNames: {},
   reuseMode: "adapt_to_dataset",
   planKind: "plan_ready",
+  privacyNotice: null,
+  dismissPrivacyNotice: () => {},
   planRejected: false,
   setRunName: () => {},
   setRunSummary: () => {},
@@ -274,7 +278,9 @@ export function EegRuntimeProvider({ children }: { children: ReactNode }) {
   const [referenceRunNames, setReferenceRunNames] = useState<Record<string, string>>({});
   const [reuseMode, setReuseMode] = useState<ReuseMode>("adapt_to_dataset");
   const [planKind, setPlanKind] = useState<PlanKind>("plan_ready");
+  const [privacyNotice, setPrivacyNotice] = useState<string | null>(null);
   const [planRejected, setPlanRejected] = useState(false);
+  const dismissPrivacyNotice = useCallback(() => setPrivacyNotice(null), []);
   const [isConnected, setIsConnected] = useState(false);
 
   const wsRef = useRef<WsClient | null>(null);
@@ -444,6 +450,9 @@ export function EegRuntimeProvider({ children }: { children: ReactNode }) {
         ? "needs_clarification"
         : "plan_ready"
     );
+    const hydratedPrivacy =
+      runState.privacy_notice || runState.state?.privacy_notice || null;
+    setPrivacyNotice(hydratedPrivacy ? String(hydratedPrivacy) : null);
     const { messages: hydrated, wasPlanRejected } = buildHydratedMessages(runState);
     setPlanRejected(wasPlanRejected);
     setMessages(hydrated);
@@ -540,6 +549,10 @@ export function EegRuntimeProvider({ children }: { children: ReactNode }) {
           });
           break;
         }
+
+        case "privacy_notice":
+          setPrivacyNotice(event.message);
+          break;
 
         case "code_block":
           addOrUpdateMessage({
@@ -1051,6 +1064,8 @@ export function EegRuntimeProvider({ children }: { children: ReactNode }) {
     referenceRunNames,
     reuseMode,
     planKind,
+    privacyNotice,
+    dismissPrivacyNotice,
     planRejected,
     setRunName,
     setRunSummary,
