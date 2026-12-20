@@ -1990,6 +1990,57 @@ async def test_finalize_does_not_mark_completed_before_artifacts_persisted(clien
     assert event_log[-1]["type"] == "completed"
 
 
+def test_awaiting_hitl_survives_restart_and_rehydrates_on_state_and_hitl(client):
+    import src.web.server as server
+    from src.web.db import insert_run, mark_interrupted_runs
+
+    run_id = "run_hitl_persist_1"
+    insert_run(
+        db_path=server.DB_PATH,
+        run_id=run_id,
+        timestamp="2026-12-20T09:00:00",
+        directive="ERP P300",
+        status="awaiting_hitl",
+        is_approved=None,
+        data_path="/mnt/data/sample.fif",
+    )
+    server.active_run = None
+    mark_interrupted_runs(server.DB_PATH)
+
+    mock_graph = MagicMock()
+    mock_state = MagicMock()
+    mock_state.values = {
+        "user_directive": "ERP P300",
+        "data_path": "/mnt/data/sample.fif",
+        "analysis_plan": "## Analysis Plan\n1. Filter 0.1-30 Hz",
+        "plan_approved": False,
+        "reuse_mode": "adapt_to_dataset",
+    }
+    mock_graph.get_state.return_value = mock_state
+
+    with patch("src.web.server.build_workflow", return_value=mock_graph):
+        st_resp = client.get(f"/api/runs/{run_id}/state")
+        assert st_resp.status_code == 200
+        assert st_resp.json()["phase"] == "awaiting_hitl"
+        assert st_resp.json()["interrupted"] is False
+        assert "Filter 0.1-30 Hz" in st_resp.json()["state"]["analysis_plan"]
+
+        async def _noop_loop(_rid, resume_from_hitl=False):
+            assert resume_from_hitl is True
+
+        with patch("src.web.server.run_execution_loop", side_effect=_noop_loop):
+            hitl_resp = client.post(
+                f"/api/runs/{run_id}/hitl",
+                json={"decision": "approve"},
+            )
+        assert hitl_resp.status_code == 200
+        assert hitl_resp.json()["status"] == "accepted"
+        assert server.active_run is not None
+        assert server.active_run["run_id"] == run_id
+        assert server.active_run["phase"] == server.RunPhase.EXECUTING
+        server.active_run = None
+
+
 
 
 

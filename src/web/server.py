@@ -340,15 +340,56 @@ def _get_data_dir() -> str:
     env_dir = os.environ.get("EEG_DATA_DIR")
     return os.path.abspath(env_dir) if env_dir else _DEFAULT_DATA_DIR
 
+async def _flush_active_run_on_shutdown() -> None:
+    """Best-effort graceful flush of active Phase 3 work on backend shutdown."""
+    run = active_run
+    if not run:
+        return
+    phase = run.get("phase")
+    if phase not in (RunPhase.EXECUTING, RunPhase.REVIEWING, RunPhase.FINALIZING):
+        return
+    run_id = run.get("run_id")
+    if not run_id:
+        return
+    logger.warning("Backend shutdown received during %s for active run %s; flushing partial state.", phase, run_id)
+    cancel_ev = run.get("cancel_event")
+    if cancel_ev is not None:
+        cancel_ev.set()
+    try:
+        await asyncio.to_thread(
+            _persist_partial_run_artifacts,
+            run.get("graph_app"),
+            run_id,
+            run.get("callback_handler"),
+        )
+    except Exception as exc:
+        logger.warning("Shutdown partial artifact flush failed for %s: %s", run_id, exc)
+    try:
+        await asyncio.to_thread(
+            update_run_status,
+            DB_PATH,
+            run_id,
+            RunPhase.FAILED.value,
+            failure_reason="backend_shutdown",
+        )
+    except Exception as exc:
+        logger.warning("Shutdown status update failed for %s: %s", run_id, exc)
+    try:
+        await asyncio.to_thread(_cleanup_sandbox_kernel, True)
+    except Exception as exc:
+        logger.warning("Shutdown sandbox kernel cleanup failed for %s: %s", run_id, exc)
+
+
 @asynccontextmanager
 async def lifespan(app: FastAPI):
     # Initialize database schema, synchronize past runs, and reconcile interrupted runs on startup
     init_db(DB_PATH)
     sync_past_runs(DB_PATH, OUTPUT_DIR)
-    mark_interrupted_runs(DB_PATH)
+    mark_interrupted_runs(DB_PATH, preserve_hitl=True)
     try:
         yield
     finally:
+        await _flush_active_run_on_shutdown()
         close_default_checkpointer()
 
 app = FastAPI(
@@ -875,7 +916,7 @@ def _persist_partial_run_artifacts(
     return ok_code_count, len(final_plots)
 
 
-async def run_execution_loop(run_id: str):
+async def run_execution_loop(run_id: str, resume_from_hitl: bool = False):
     """
     Background execution loop for the LangGraph workflow.
     Emits events to all connected observers via registered websockets
@@ -896,97 +937,111 @@ async def run_execution_loop(run_id: str):
         await _broadcast_to_run(run, event)
 
     try:
-        # --- Phase 0: Metadata Ingestion ---
-        await broadcast_event(
-            {
-                "type": "status",
-                "phase": "ingest",
-                "message": "Initializing session and scanning files...",
-            }
-        )
-
-        try:
-            logger.info("Run %s: Asynchronously extracting metadata for %s...", run_id, run["data_path"])
-            raw_metadata, _ = await asyncio.to_thread(
-                _extract_metadata, run["data_path"], run["container_data_path"]
-            )
-            run["initial_state"]["raw_metadata"] = raw_metadata
-        except Exception as e:
-            logger.error("Metadata extraction failed for run %s: %s", run_id, e)
-            update_run_status(
-                DB_PATH,
-                run_id,
-                RunPhase.FAILED.value,
-                failure_reason=f"error: {str(e)}",
-            )
+        loop = asyncio.get_running_loop()
+        if resume_from_hitl and run.get("graph_app") is not None and run.get("graph_config") is not None:
+            graph_app = run["graph_app"]
+            config = dict(run["graph_config"])
+            cb = AgentProgressCallbackHandler(run_id, loop, broadcast_event)
+            config["callbacks"] = [cb]
+            run["graph_config"] = config
+            run["callback_handler"] = cb
+            is_first_planning = False
+            skip_initial_plan = True
+        else:
+            # --- Phase 0: Metadata Ingestion ---
             await broadcast_event(
                 {
-                    "type": "error",
-                    "message": f"Metadata extraction failed: {str(e)}",
+                    "type": "status",
+                    "phase": "ingest",
+                    "message": "Initializing session and scanning files...",
                 }
             )
-            if active_run and active_run["run_id"] == run_id:
-                active_run = None
-            return
 
-        # Build the graph
-        logger.info("Building workflow for run %s in background...", run_id)
-        graph_app = build_workflow(db_path=DB_PATH)
-        loop = asyncio.get_running_loop()
-        cb = AgentProgressCallbackHandler(run_id, loop, broadcast_event)
-        config = {
-            "configurable": {"thread_id": run_id},
-            "callbacks": [cb]
-        }
-        run["graph_app"] = graph_app
-        run["graph_config"] = config
-        run["callback_handler"] = cb
-
-        # --- Phase 1 & 2: Planning and HITL Revision Loop ---
-        is_first_planning = True
-        while True:
-            if is_first_planning:
+            try:
+                logger.info("Run %s: Asynchronously extracting metadata for %s...", run_id, run["data_path"])
+                raw_metadata, _ = await asyncio.to_thread(
+                    _extract_metadata, run["data_path"], run["container_data_path"]
+                )
+                run["initial_state"]["raw_metadata"] = raw_metadata
+            except Exception as e:
+                logger.error("Metadata extraction failed for run %s: %s", run_id, e)
+                update_run_status(
+                    DB_PATH,
+                    run_id,
+                    RunPhase.FAILED.value,
+                    failure_reason=f"error: {str(e)}",
+                )
                 await broadcast_event(
                     {
-                        "type": "status",
-                        "phase": "planner",
-                        "message": "Planner agent is generating the analysis plan...",
+                        "type": "error",
+                        "message": f"Metadata extraction failed: {str(e)}",
                     }
                 )
-            run["phase"] = RunPhase.PLANNING
-            update_run_status(DB_PATH, run_id, RunPhase.PLANNING.value)
+                if active_run and active_run["run_id"] == run_id:
+                    active_run = None
+                return
 
-            # Run the graph until it hits the interrupt_before=["approval_gate"]
-            # First run: start from initial_state. Subsequent runs (loops): resume execution by passing None
-            initial_val = run["initial_state"] if is_first_planning else None
-            await asyncio.to_thread(
-                _run_graph_phase_1, graph_app, initial_val, config
-            )
-            is_first_planning = False
+            # Build the graph
+            logger.info("Building workflow for run %s in background...", run_id)
+            graph_app = build_workflow(db_path=DB_PATH)
+            cb = AgentProgressCallbackHandler(run_id, loop, broadcast_event)
+            config = {
+                "configurable": {"thread_id": run_id},
+                "callbacks": [cb]
+            }
+            run["graph_app"] = graph_app
+            run["graph_config"] = config
+            run["callback_handler"] = cb
+            is_first_planning = True
+            skip_initial_plan = False
 
-            # Read the state after planner completes
-            state_after_plan = graph_app.get_state(config)
-            plan_text = state_after_plan.values.get("analysis_plan", "")
-            discovered_ref = state_after_plan.values.get("reference_run")
-            if discovered_ref:
-                ref_list = discovered_ref if isinstance(discovered_ref, list) else [discovered_ref]
-                ref_ids = [
-                    str(item.get("thread_id") or item.get("run_id")).strip()
-                    for item in ref_list
-                    if isinstance(item, dict) and (item.get("thread_id") or item.get("run_id"))
-                ]
-                if ref_ids:
-                    run["reference_run_id"] = ref_ids[0]
-                    run["reference_run_ids"] = ref_ids
-                    update_run_reference_lineage(DB_PATH, run_id, ref_ids[0], ref_ids)
+        # --- Phase 1 & 2: Planning and HITL Revision Loop ---
+        while True:
+            if not skip_initial_plan:
+                if is_first_planning:
+                    await broadcast_event(
+                        {
+                            "type": "status",
+                            "phase": "planner",
+                            "message": "Planner agent is generating the analysis plan...",
+                        }
+                    )
+                run["phase"] = RunPhase.PLANNING
+                update_run_status(DB_PATH, run_id, RunPhase.PLANNING.value)
 
-            await broadcast_event({"type": "plan_ready", "plan": plan_text})
+                # Run the graph until it hits the interrupt_before=["approval_gate"]
+                # First run: start from initial_state. Subsequent runs (loops): resume execution by passing None
+                initial_val = run["initial_state"] if is_first_planning else None
+                await asyncio.to_thread(
+                    _run_graph_phase_1, graph_app, initial_val, config
+                )
+                is_first_planning = False
 
-            # --- Phase 2: HITL — wait for user decision ---
-            run["hitl_event"].clear()
-            run["phase"] = RunPhase.AWAITING_HITL
-            update_run_status(DB_PATH, run_id, RunPhase.AWAITING_HITL.value)
-            await broadcast_event({"type": "hitl_required", "plan": plan_text})
+                # Read the state after planner completes
+                state_after_plan = graph_app.get_state(config)
+                plan_text = state_after_plan.values.get("analysis_plan", "")
+                discovered_ref = state_after_plan.values.get("reference_run")
+                if discovered_ref:
+                    ref_list = discovered_ref if isinstance(discovered_ref, list) else [discovered_ref]
+                    ref_ids = [
+                        str(item.get("thread_id") or item.get("run_id")).strip()
+                        for item in ref_list
+                        if isinstance(item, dict) and (item.get("thread_id") or item.get("run_id"))
+                    ]
+                    if ref_ids:
+                        run["reference_run_id"] = ref_ids[0]
+                        run["reference_run_ids"] = ref_ids
+                        update_run_reference_lineage(DB_PATH, run_id, ref_ids[0], ref_ids)
+
+                await broadcast_event({"type": "plan_ready", "plan": plan_text})
+
+                # --- Phase 2: HITL — wait for user decision ---
+                run["hitl_event"].clear()
+                run["phase"] = RunPhase.AWAITING_HITL
+                update_run_status(DB_PATH, run_id, RunPhase.AWAITING_HITL.value)
+                await broadcast_event({"type": "hitl_required", "plan": plan_text})
+            else:
+                skip_initial_plan = False
 
             # Wait for the HITL event to be set (triggered from WS client or REST call)
             await run["hitl_event"].wait()
@@ -1730,6 +1785,30 @@ def _hydrate_non_active_run_state(resolved_id: str, run_dir: str) -> Optional[di
             if swept_plots:
                 state_values["generated_plots"] = swept_plots
 
+        if run_record.get("status") == RunPhase.AWAITING_HITL.value and state_values.get("analysis_plan"):
+            hitl_ref_id = run_record.get("reference_run_id")
+            hitl_ref_ids = run_record.get("reference_run_ids") or ([hitl_ref_id] if hitl_ref_id else [])
+            hitl_ref_names = _resolve_reference_run_names(hitl_ref_ids)
+            return {
+                "run_id": resolved_id,
+                "name": run_record.get("name"),
+                "timestamp": run_record.get("timestamp"),
+                "summary": run_record.get("summary"),
+                "is_template": bool(run_record.get("is_template", False)),
+                "reference_run_id": hitl_ref_id,
+                "reference_run_ids": hitl_ref_ids,
+                "reference_run_name": hitl_ref_names.get(hitl_ref_id) if hitl_ref_id else None,
+                "reference_run_names": hitl_ref_names,
+                "reuse_mode": state_values.get("reuse_mode") or "adapt_to_dataset",
+                "phase": RunPhase.AWAITING_HITL.value,
+                "state": state_values,
+                "interrupted": False,
+                "plan_rejected": False,
+                "cancelled": False,
+                "failure_reason": None,
+                "error": None,
+            }
+
         failure_reason = run_record.get("failure_reason")
         plan_rejected = (
             failure_reason == "plan_rejected"
@@ -2042,13 +2121,124 @@ def _accept_hitl_decision(run: dict, decision: Any, feedback: Any) -> tuple[bool
     return True, 200, "accepted"
 
 
+def _resolve_rehydrated_data_paths(container_data_path: str) -> tuple[str, str]:
+    """Map a persisted `/mnt/data/<rel>` path back to `(host_data_path, rel_subpath)`."""
+    raw = (container_data_path or "").strip()
+    if raw == "/mnt/data":
+        rel = ""
+    elif raw.startswith("/mnt/data/"):
+        rel = raw[len("/mnt/data/") :].lstrip("/")
+    else:
+        rel = raw.lstrip("/")
+    try:
+        host_path = _resolve_safe_data_path(rel) if rel else os.path.realpath(_get_data_dir())
+    except HTTPException:
+        host_path = os.path.realpath(_get_data_dir())
+    return host_path, rel.replace("\\", "/")
+
+
+async def _rehydrate_hitl_run(resolved_id: str) -> Optional[dict]:
+    """
+    Rehydrate an `awaiting_hitl` run from `runs_index` + LangGraph checkpointer
+    after backend restarts.
+
+    Caller must hold `_active_run_lock` and ensure `active_run is None`.
+    """
+    global active_run
+    if active_run is not None:
+        return active_run if active_run["run_id"] == resolved_id else None
+
+    run_record = await asyncio.to_thread(get_run_by_id, DB_PATH, resolved_id)
+    if not run_record or run_record.get("status") != RunPhase.AWAITING_HITL.value:
+        return None
+
+    try:
+        graph_app = await asyncio.to_thread(build_workflow, db_path=DB_PATH)
+        graph_config = {"configurable": {"thread_id": resolved_id}}
+        snapshot = await asyncio.to_thread(graph_app.get_state, graph_config)
+    except Exception as exc:
+        logger.warning("Failed to rehydrate HITL checkpoint for %s: %s", resolved_id, exc)
+        return None
+
+    state_values = getattr(snapshot, "values", None) or {}
+    plan_text = state_values.get("analysis_plan") or ""
+    if not plan_text:
+        logger.warning("Cannot rehydrate awaiting_hitl run %s without analysis_plan.", resolved_id)
+        return None
+
+    container_data_path = state_values.get("data_path") or run_record.get("data_path") or ""
+    host_data_path, rel_data_subpath = _resolve_rehydrated_data_paths(container_data_path)
+    ref_ids = list(run_record.get("reference_run_ids") or [])
+    primary_ref_id = run_record.get("reference_run_id") or (ref_ids[0] if ref_ids else None)
+
+    rehydrated = {
+        "run_id": resolved_id,
+        "name": run_record.get("name"),
+        "timestamp": run_record.get("timestamp"),
+        "directive": state_values.get("user_directive") or run_record.get("directive") or "",
+        "data_path": host_data_path,
+        "dataset_rel_path": rel_data_subpath,
+        "container_data_path": container_data_path,
+        "is_bids": False,
+        "reference_run_id": primary_ref_id,
+        "reference_run_ids": ref_ids,
+        "reuse_mode": state_values.get("reuse_mode") or "adapt_to_dataset",
+        "is_template": bool(run_record.get("is_template", False)),
+        "initial_state": dict(state_values),
+        "phase": RunPhase.AWAITING_HITL,
+        "graph_app": graph_app,
+        "graph_config": graph_config,
+        "task": None,
+        "event_log": [
+            {"type": "plan_ready", "plan": plan_text, "seq": 1},
+            {"type": "hitl_required", "plan": plan_text, "seq": 2},
+        ],
+        "event_lock": asyncio.Lock(),
+        "event_seq": 2,
+        "websockets": set(),
+        "hitl_event": asyncio.Event(),
+        "hitl_decision": None,
+        "cancel_event": threading.Event(),
+        "plan_rejected": False,
+        "cancelled": False,
+        "error": None,
+    }
+    active_run = rehydrated
+    try:
+        rehydrated["task"] = asyncio.create_task(
+            run_execution_loop(resolved_id, resume_from_hitl=True)
+        )
+    except Exception:
+        active_run = None
+        raise
+    logger.info("Rehydrated awaiting_hitl run %s from checkpointer.", resolved_id)
+    return rehydrated
+
+
 @app.post("/api/runs/{run_id}/hitl")
 async def submit_hitl_decision(run_id: str, req: HitlDecisionRequest):
     """Submit an HITL plan approval, revision feedback, or rejection over REST."""
-    resolved_id = resolve_run_id(DB_PATH, run_id) or run_id
-    if not active_run or active_run["run_id"] != resolved_id:
+    resolved_id = await asyncio.to_thread(resolve_run_id, DB_PATH, run_id) or run_id
+    target_run = active_run if (active_run and active_run["run_id"] == resolved_id) else None
+    if target_run is None:
+        if active_run is not None:
+            raise HTTPException(
+                status_code=409,
+                detail=f"Another run is currently active: {active_run['run_id']}.",
+            )
+        async with _active_run_lock:
+            if active_run is None:
+                target_run = await _rehydrate_hitl_run(resolved_id)
+            elif active_run["run_id"] == resolved_id:
+                target_run = active_run
+            else:
+                raise HTTPException(
+                    status_code=409,
+                    detail=f"Another run is currently active: {active_run['run_id']}.",
+                )
+    if target_run is None:
         raise HTTPException(status_code=404, detail="Run not found or not active.")
-    ok, status_code, detail = _accept_hitl_decision(active_run, req.decision, req.feedback)
+    ok, status_code, detail = _accept_hitl_decision(target_run, req.decision, req.feedback)
     if not ok:
         raise HTTPException(status_code=status_code, detail=detail)
     return JSONResponse(
@@ -2116,7 +2306,12 @@ async def stream_run(websocket: WebSocket, run_id: str, last_seq: int = Query(0,
 
     resolved_id = resolve_run_id(DB_PATH, run_id) or run_id
 
-    # Validate that this run exists and is the active run
+    # Validate that this run exists and is the active run (or rehydrate awaiting_hitl)
+    if not active_run or active_run["run_id"] != resolved_id:
+        if active_run is None:
+            async with _active_run_lock:
+                if active_run is None:
+                    await _rehydrate_hitl_run(resolved_id)
     if not active_run or active_run["run_id"] != resolved_id:
         await websocket.send_json(
             {

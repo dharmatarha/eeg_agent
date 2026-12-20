@@ -196,19 +196,25 @@ def test_mark_interrupted_runs(temp_db_path):
         )
 
     updated = mark_interrupted_runs(temp_db_path)
-    assert updated == 5
+    assert updated == 4
 
     by_id = {r["run_id"]: r["status"] for r in list_runs(temp_db_path)}
     reasons_by_id = {r["run_id"]: r.get("failure_reason") for r in list_runs(temp_db_path)}
     assert by_id["run_ingest"] == "failed"
     assert by_id["run_planner"] == "failed"
-    assert by_id["run_hitl"] == "failed"
+    assert by_id["run_hitl"] == "awaiting_hitl"
     assert by_id["run_exec"] == "failed"
     assert by_id["run_critic"] == "failed"
     assert by_id["run_done"] == "completed"
     assert by_id["run_err"] == "failed"
     assert reasons_by_id["run_exec"] == "interrupted"
+    assert reasons_by_id["run_hitl"] is None
     assert reasons_by_id["run_done"] is None
+
+    # Explicit preserve_hitl=False also fails paused HITL runs
+    updated_strict = mark_interrupted_runs(temp_db_path, preserve_hitl=False)
+    assert updated_strict == 1
+    assert get_run_by_id(temp_db_path, "run_hitl")["status"] == "failed"
 
     update_run_status(temp_db_path, "run_err", "failed", failure_reason="cancelled")
     assert get_run_by_id(temp_db_path, "run_err")["failure_reason"] == "cancelled"

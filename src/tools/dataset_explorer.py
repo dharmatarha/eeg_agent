@@ -9,6 +9,7 @@ and verify header consistency (channel counts, names, sampling rates) across EEG
 import os
 import json
 import fnmatch
+from concurrent.futures import ThreadPoolExecutor
 import mne
 import logging
 from langchain_core.tools import tool
@@ -137,25 +138,37 @@ def dataset_explorer(action: str, path: str, pattern: str = None, max_bytes: int
         errors = {}
         
         logger.info("Verifying header consistency for %d files in %s...", len(files_to_check), resolved_path)
-        for f_path in files_to_check:
+
+        def _read_single_header(f_path: str):
             rel_name = os.path.relpath(f_path, resolved_path)
             raw = None
             try:
                 # read with preload=False is fast and memory safe
                 raw = mne.io.read_raw(f_path, preload=False, verbose='ERROR')
-                results[rel_name] = {
-                    "sfreq": raw.info['sfreq'],
-                    "n_channels": len(raw.ch_names),
-                    "ch_names": sorted(raw.ch_names)
-                }
+                return (
+                    rel_name,
+                    {
+                        "sfreq": raw.info['sfreq'],
+                        "n_channels": len(raw.ch_names),
+                        "ch_names": sorted(raw.ch_names),
+                    },
+                    None,
+                )
             except Exception as e:
-                errors[rel_name] = str(e)
+                return rel_name, None, str(e)
             finally:
                 if raw is not None and hasattr(raw, "close"):
                     try:
                         raw.close()
                     except Exception:
                         pass
+
+        with ThreadPoolExecutor(max_workers=min(8, max(1, len(files_to_check)))) as pool:
+            for rel_name, meta, err in pool.map(_read_single_header, files_to_check):
+                if err is not None:
+                    errors[rel_name] = err
+                elif meta is not None:
+                    results[rel_name] = meta
                 
         if not results:
             logger.error("Failed to extract headers from any EEG files.")

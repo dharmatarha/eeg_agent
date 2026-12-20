@@ -596,13 +596,24 @@ def sync_past_runs(db_path: str, output_dir: str) -> None:
         logger.info("Successfully synchronized %d past runs to the database index.", sync_count)
 
 
-def mark_interrupted_runs(db_path: str) -> int:
-    """Mark any non-terminal runs in runs_index as failed on startup."""
+def mark_interrupted_runs(db_path: str, preserve_hitl: bool = True) -> int:
+    """
+    Mark non-terminal runs in `runs_index` as failed on startup.
+
+    By default (`preserve_hitl=True`), runs paused at `awaiting_hitl` are
+    preserved so they can be rehydrated from the LangGraph checkpointer after
+    backend restarts.
+    """
+    excluded = (
+        "('completed', 'failed', 'awaiting_hitl')"
+        if preserve_hitl
+        else "('completed', 'failed')"
+    )
     try:
         with _db_connection(db_path) as conn:
             cursor = conn.execute(
                 "UPDATE runs_index SET status = 'failed', failure_reason = COALESCE(failure_reason, 'interrupted') "
-                "WHERE status NOT IN ('completed', 'failed')"
+                f"WHERE status NOT IN {excluded}"
             )
             count = cursor.rowcount if cursor.rowcount is not None else 0
             if count > 0:
