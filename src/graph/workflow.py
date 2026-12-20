@@ -493,12 +493,16 @@ def executor_node(state: AgentState, config=None):
         len(images)
     )
     current_errors = state.get("error_count", 0)
+    from src.utils.sandbox_env import get_static_sandbox_capabilities
+
+    live_env = _get_sandbox_runtime_info(cache_only=True) or get_static_sandbox_capabilities()
     return {
         "execution_logs": logs,
         "generated_plots": images,
         "error_count": current_errors + 1 if error_occurred else current_errors,
         "rag_history": rag_history,
-        "executed_code_blocks": executed_code_blocks
+        "executed_code_blocks": executed_code_blocks,
+        "runtime_env": live_env,
     }
 
 

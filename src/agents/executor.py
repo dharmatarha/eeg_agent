@@ -51,9 +51,14 @@ MULTI-SUBJECT / BIDS SAFETY CONSTRAINTS:
   * Clear and close matplotlib figures inside the loop using `import matplotlib.pyplot as plt; plt.close('all')` to prevent memory accumulation.
   * Save intermediate subject results to `{output_path}/` (which maps to host directory) to avoid keeping all epoched data in RAM.
 
+REPRODUCIBILITY & QC ARTIFACT CONSTRAINTS:
+- Always set explicit deterministic random seeds (`random_state=42`) on stochastic operations (e.g., `ICA`, `AutoReject`, `KFold`/`StratifiedKFold`, permutation tests).
+- Whenever preprocessing or epoching is performed, save a per-subject/recording quality-control CSV to `{output_path}/qc_summary.csv` with columns: `subject`, `bad_channels`, `ica_excluded`, `ica_method`, `epochs_before`, `epochs_after`, `pct_dropped`.
+
 REFERENCE RUN REUSE (optional):
 - If a REFERENCE RUN MEMORY is provided (and especially when `artifacts.pipeline_script` is present), call `read_reference_run_file` on `'analysis_pipeline.py'` (or `'final_report.md'`) with the reference `thread_id` before writing code so you replicate exact MNE calls, filter/epoch/spectral configurations, connectivity conventions, and figure layouts.
-- Follow the `REUSE MODE` (`strict_replicate` vs. `adapt_to_dataset`) and the Analysis Plan's `Reference Methodology Reuse & Adaptation` table strictly, keeping `Verbatim` parameters identical while applying any approved `Adapted` adjustments.
+- When `REUSE MODE: followup_derivatives`, load existing parent derivative files (`.fif`, `.npz`, `.csv`, etc.) directly from `/mnt/derivatives/<ref_run_id>/` instead of re-running expensive raw preprocessing unless explicitly instructed otherwise.
+- Follow the `REUSE MODE` (`strict_replicate`, `adapt_to_dataset`, or `followup_derivatives`) and the Analysis Plan's `Reference Methodology Reuse & Adaptation` table strictly, keeping `Verbatim` parameters identical while applying any approved `Adapted` adjustments.
 
 Return a summary of what was executed and if any plots were generated."""
 

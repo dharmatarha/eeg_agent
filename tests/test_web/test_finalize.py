@@ -466,7 +466,7 @@ class TestFinalizeRun:
             "con = mne_connectivity.spectral_connectivity_epochs(epochs, method='imcoh', mode='multitaper', fmin=8.0, fmax=12.0, faverage=True)\n"
         ]
         heur = extract_methodology_metadata("Compute alpha connectivity", code, use_llm=False)
-        assert heur["schema_version"] == 1
+        assert heur["schema_version"] == 2
         assert heur["paradigm"] == "connectivity"
         assert heur["preprocessing"]["resample_hz"] == 250.0
         assert heur["preprocessing"]["bandpass_hz"] == [0.5, 40.0]
@@ -488,7 +488,7 @@ class TestFinalizeRun:
         )
         with patch("src.agents.llm_factory.get_llm", return_value=mock_llm):
             merged = extract_methodology_metadata("Plan", code, use_llm=True)
-        assert merged["schema_version"] == 1
+        assert merged["schema_version"] == 2
         assert merged["preprocessing"]["bandpass_hz"] == [0.5, 40.0]
         assert merged["notes"] == "Alpha imcoh pipeline"
 
@@ -623,6 +623,37 @@ class TestFinalizeRun:
         with open(res["memory_path"], "r", encoding="utf-8") as f:
             mem = json.load(f)
         assert mem["artifacts"]["notebook"] == f"output/{run_id}/analysis_notebook.ipynb"
+
+    def test_finalize_records_runtime_env_qc_artifact_and_appendix_section_5(self, mock_app_and_state, tmp_path):
+        app, state = mock_app_and_state
+        run_id = "test_run_prov_019"
+        run_dir = tmp_path / run_id
+        run_dir.mkdir()
+        (run_dir / "qc_summary.csv").write_text("subject,pct_dropped\nsub-01,2.0\n", encoding="utf-8")
+        state["runtime_env"] = {
+            "source": "static_manifest",
+            "memory_limit": "24g",
+            "mpl_backend": "Agg",
+            "packages": {"mne": "1.9.0", "autoreject": "0.4.3"},
+        }
+        res = finalize_run(
+            app,
+            {"configurable": {"thread_id": run_id}},
+            run_id,
+            "Provenance test",
+            output_base_dir=str(tmp_path),
+        )
+        with open(res["memory_path"], "r", encoding="utf-8") as f:
+            mem = json.load(f)
+        assert mem["methodology"]["schema_version"] == 2
+        assert mem["methodology"]["qc_artifact_file"] == "qc_summary.csv"
+        assert mem["runtime_env"]["packages"]["mne"] == "1.9.0"
+
+        with open(res["report_path"], "r", encoding="utf-8") as f:
+            report = f.read()
+        assert "### 5. Reproducibility & Runtime Environment" in report
+        assert "`mne==1.9.0`" in report
+        assert "`qc_summary.csv`" in report
 
 
 

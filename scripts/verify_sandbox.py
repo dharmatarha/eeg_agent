@@ -40,8 +40,35 @@ def main():
     print("FreeSurfer mounted:", env_info.get("freesurfer_available"))
     print("MPLBACKEND:", env_info.get("mpl_backend"))
     print("Installed packages:")
-    for pkg, ver in (env_info.get("packages") or {}).items():
+    missing_required = []
+    required_core = (
+        "mne",
+        "mne-bids",
+        "mne-connectivity",
+        "mne-icalabel",
+        "onnxruntime",
+        "autoreject",
+        "pyprep",
+        "specparam",
+        "pingouin",
+        "statsmodels",
+        "pyxdf",
+        "scipy",
+        "numpy",
+        "pandas",
+        "scikit-learn",
+        "matplotlib",
+    )
+    pkg_map = env_info.get("packages") or {}
+    for pkg, ver in pkg_map.items():
         print(f"  - {pkg}: {ver or 'MISSING'}")
+    for req_pkg in required_core:
+        alt_key = req_pkg.replace("-", "_")
+        if not (pkg_map.get(req_pkg) or pkg_map.get(alt_key)):
+            missing_required.append(req_pkg)
+    if missing_required:
+        print(f"\n⚠️ Missing required sandbox packages: {', '.join(missing_required)}")
+        sys.exit(1)
 
     code = """
 import sys

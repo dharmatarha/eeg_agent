@@ -26,7 +26,7 @@ logger = logging.getLogger("eeg_agent.finalize")
 AUDIT_APPENDIX_MARKER = "<!-- AUDIT_APPENDIX_START -->"
 _ANSI_ESCAPE_RE = re.compile(r"\x1b\[[0-9;?]*[A-Za-z]|\x1b\][^\x07]*(?:\x07|\x1b\\)")
 MAX_REPORT_LOG_CHARS = 20000
-METHODOLOGY_SCHEMA_VERSION = 1
+METHODOLOGY_SCHEMA_VERSION = 2
 
 
 def _sanitize_docstring_text(text: str) -> str:
@@ -668,6 +668,32 @@ def _extract_methodology_heuristic(code_text: str, analysis_plan: str = "") -> d
     else:
         paradigm = "general"
 
+    stats_method = None
+    if "pingouin" in imported or "rm_anova" in combined_lower or "anova" in combined_lower:
+        stats_method = "anova"
+    elif "mixedlm" in combined_lower or "lmm" in combined_lower:
+        stats_method = "lmm"
+    elif "permutation_cluster" in combined_lower:
+        stats_method = "cluster_permutation"
+    elif "ttest" in combined_lower or "t-test" in combined_lower:
+        stats_method = "ttest"
+
+    mc_correction = None
+    if "fdrcorrection" in combined_lower or "fdr_bh" in combined_lower or "fdr" in combined_lower:
+        mc_correction = "fdr_bh"
+    elif "bonferroni" in combined_lower:
+        mc_correction = "bonferroni"
+
+    seed_match = re.search(r"random_state\s*=\s*(\d+)", code_text or "")
+    n_perm_match = re.search(r"n_permutations\s*=\s*(\d+)", code_text or "")
+    statistics_meta = {
+        "method": stats_method,
+        "multiple_comparisons": mc_correction,
+        "alpha": 0.05 if ("0.05" in combined_lower and stats_method) else None,
+        "n_permutations": int(n_perm_match.group(1)) if n_perm_match else None,
+        "random_state": int(seed_match.group(1)) if seed_match else None,
+    }
+
     return {
         "schema_version": METHODOLOGY_SCHEMA_VERSION,
         "paradigm": paradigm,
@@ -676,6 +702,8 @@ def _extract_methodology_heuristic(code_text: str, analysis_plan: str = "") -> d
         "spectral": spectral,
         "connectivity": connectivity,
         "source_space": source_space,
+        "statistics": statistics_meta,
+        "qc_artifact_file": None,
         "libraries": imported,
         "notes": None,
     }
@@ -1019,6 +1047,9 @@ def finalize_run(
         critic_feedback=state_data.get("critic_feedback", ""),
         use_llm=should_use_llm,
     )
+    if os.path.isfile(os.path.join(output_dir, "qc_summary.csv")):
+        methodology["qc_artifact_file"] = "qc_summary.csv"
+    runtime_env = state_data.get("runtime_env") or {}
 
     # --- Generate final_report.md (primary results first, audit appendix second) ---
     report_path = os.path.join(output_dir, "final_report.md")
@@ -1090,6 +1121,22 @@ def finalize_run(
                 f.write(_format_fenced_block(cleaned_logs))
                 f.write("\n")
 
+        if isinstance(runtime_env, dict) and runtime_env:
+            f.write("### 5. Reproducibility & Runtime Environment\n")
+            f.write(f"- **Source:** `{runtime_env.get('source', 'live_probe')}`\n")
+            if runtime_env.get("memory_limit"):
+                f.write(f"- **Memory Limit:** `{runtime_env.get('memory_limit')}`\n")
+            if runtime_env.get("mpl_backend"):
+                f.write(f"- **MPLBACKEND:** `{runtime_env.get('mpl_backend')}`\n")
+            pkgs = runtime_env.get("packages") or {}
+            if isinstance(pkgs, dict) and pkgs:
+                pkg_rows = [f"`{k}=={v}`" for k, v in sorted(pkgs.items()) if v]
+                if pkg_rows:
+                    f.write(f"- **Packages:** {', '.join(pkg_rows)}\n")
+            if methodology.get("qc_artifact_file"):
+                f.write(f"- **QC Artifact:** `{methodology['qc_artifact_file']}`\n")
+            f.write("\n")
+
     logger.info("Report saved to %s", report_path)
 
     # --- Save structured run memory ---
@@ -1130,6 +1177,7 @@ def finalize_run(
             "reference_run_ids": reference_run_ids,
             "is_template": existing_template_flag,
             "methodology": methodology,
+            "runtime_env": runtime_env if isinstance(runtime_env, dict) and runtime_env else None,
             "timestamp": datetime.now().isoformat(),
             "user_directive": directive,
             "data_path": container_data_path,

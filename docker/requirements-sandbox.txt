@@ -1,0 +1,37 @@
+# Pinned headless EEG/MEG analysis stack for docker/Dockerfile.sandbox (Python 3.12 CPU-first)
+# Core neuroimaging & EEG ecosystem
+mne==1.9.0
+mne-bids==0.16.0
+mne-connectivity==0.7.0
+mne-bids-pipeline==1.9.0
+mne-icalabel==0.7.0
+onnxruntime==1.20.1
+autoreject==0.4.3
+pyprep==0.4.3
+specparam==2.0.0rc3
+pingouin==0.5.5
+statsmodels==0.14.4
+pyxdf==1.16.8
+pyriemann==0.7
+
+# Scientific computing, ML, stats & I/O
+numpy==2.1.3
+scipy==1.14.1
+pandas==2.2.3
+scikit-learn==1.6.1
+matplotlib==3.10.0
+seaborn==0.13.2
+pyedflib==0.1.38
+edfio==0.4.5
+h5io==0.2.5
+h5py==3.12.1
+pymatreader==1.0.0
+nibabel==5.3.2
+pooch==1.8.2
+nilearn==0.11.1
+openpyxl==3.1.5
+
+# Jupyter Kernel Gateway (non-root headless execution)
+jupyter_client==8.6.3
+jupyter_kernel_gateway==3.0.1
+ipykernel==6.29.5

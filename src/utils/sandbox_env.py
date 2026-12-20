@@ -15,17 +15,44 @@ SANDBOX_PACKAGES: dict[str, str] = {
     "mne-bids": "BIDS paths, sidecars, and dataset reading (`mne_bids`)",
     "mne-connectivity": "spectral and time-domain connectivity (`mne_connectivity`)",
     "mne-bids-pipeline": "standardized BIDS batch processing pipelines (`mne_bids_pipeline`)",
+    "mne-icalabel": "automated ICA component classification (`mne_icalabel`, backed by `onnxruntime`)",
+    "onnxruntime": "CPU ONNX inference backend required by `mne-icalabel`",
+    "autoreject": "automated epoch-level artifact repair and rejection thresholds (`autoreject`)",
+    "pyprep": "PREP noisy-channel detection and robust average referencing (`pyprep`)",
+    "specparam": "aperiodic (1/f) and periodic PSD parameterization (`specparam`)",
+    "pingouin": "statistical tests including RM-ANOVA, effect sizes, and FDR (`pingouin`)",
+    "statsmodels": "linear mixed models (LMM), OLS, and multiple-comparison corrections (`statsmodels`)",
+    "pyxdf": "Lab Streaming Layer `.xdf` recording import (`pyxdf`)",
+    "pyriemann": "Riemannian geometry covariance decoding/classification (`pyriemann`)",
     "nibabel": "neuroimaging MRI/surface NIfTI & GIFTI I/O",
     "pooch": "dataset & template fetching (required by `mne.datasets.fetch_fsaverage`)",
     "h5io": "HDF5 serialization for MNE objects",
+    "h5py": "HDF5 dataset reading/writing",
+    "pymatreader": "MATLAB v7.3/EEGLAB `.set` file import",
+    "pyedflib": "EDF/BDF/EDF+ reading and writing",
     "edfio": "fast EDF/EDF+ reading and writing",
     "nilearn": "2D glass-brain / statistical brain visualization (`nilearn.plotting`)",
+    "openpyxl": "Excel `.xlsx` table export",
     "scipy": "signal processing, filtering, and statistical testing",
     "numpy": "array computation",
     "pandas": "tabular data & summary statistics",
     "scikit-learn": "decoding, MVPA, and cross-validation (`sklearn`)",
     "matplotlib": "headless 2D plotting (`MPLBACKEND=Agg`)",
+    "seaborn": "statistical 2D plotting built on Matplotlib",
 }
+
+
+def get_static_sandbox_capabilities() -> dict:
+    """Return a static provenance manifest when live sandbox probing is disabled."""
+    limits = get_sandbox_limits()
+    return {
+        "source": "static_manifest",
+        "memory_limit": limits["memory_limit"],
+        "timeout": limits["timeout"],
+        "mne_data": limits["mne_data_dir"],
+        "mpl_backend": "Agg",
+        "packages": {pkg: "pinned_manifest" for pkg in SANDBOX_PACKAGES},
+    }
 
 
 def get_sandbox_limits() -> dict:
@@ -108,7 +135,8 @@ def build_sandbox_capabilities_prompt(
   * Full FreeSurfer (`recon-all`): {fs_status}. Do NOT assume `recon-all` is available unless individual T1 MRIs and an external FreeSurfer mount are explicitly confirmed.
 - Container Filesystem Mounts:
   * `/mnt/data/` — read-only raw EEG / BIDS datasets.
-  * `{output_path}/` — read-write output directory for plots, CSVs, and intermediate `.fif`/`.npz` files.
+  * `/mnt/derivatives/<ref_run_id>/` — read-only outputs from parent reference runs (populated during `followup_derivatives` runs).
+  * `{output_path}/` — read-write output directory for plots, CSVs (including `qc_summary.csv`), and intermediate `.fif`/`.npz` files.
 - Headless Plotting & Backend Safety:
   * `MPLBACKEND=Agg` is active (no X11/Qt/VTK GUI display). Use 2D Matplotlib or `nilearn.plotting` projections and call `plt.show()` (at moderate DPI, e.g. 100-150) rather than interactive 3D Qt/PyVista windows (`stc.plot(...)`).
   * Keep `stdout` concise (print shapes, summary stats, and statuses; never dump raw arrays or full matrices), because full logs and Base64 plots are stored in the `{limits['backend_memory_limit']}` backend and SQLite checkpoints.
