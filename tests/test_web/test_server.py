@@ -16,6 +16,21 @@ import pytest
 from fastapi.testclient import TestClient
 
 
+@pytest.fixture(autouse=True)
+def _reset_active_run_registry():
+    import src.web.server as srv
+
+    srv.active_runs.clear()
+    srv.active_run = None
+    srv._vm_execution_queue.clear()
+    srv._vm_execution_locks.clear()
+    yield
+    srv.active_runs.clear()
+    srv.active_run = None
+    srv._vm_execution_queue.clear()
+    srv._vm_execution_locks.clear()
+
+
 @pytest.fixture
 def data_dir(tmp_path):
     """Create a realistic data directory with EEG files."""
@@ -265,17 +280,22 @@ class TestCreateRun:
         assert "escapes" in resp_symlink.json()["detail"]
 
     def test_rejects_concurrent_run(self, client, data_dir):
-        """Returns 409 when a run is already active."""
-        with patch("src.web.server.active_run", {"run_id": "existing_run"}):
-            response = client.post(
-                "/api/runs",
-                json={
-                    "data_path": "sample.fif",
-                    "directive": "Test",
-                },
-            )
-            assert response.status_code == 409
-            assert "already active" in response.json()["detail"]
+        """Allows concurrent planning runs up to MAX_CONCURRENT_PLANNING_RUNS, then returns 409."""
+        import src.web.server as srv
+
+        async def _noop_loop(_rid: str):
+            return None
+
+        with patch("src.web.server.run_execution_loop", side_effect=_noop_loop), patch.object(
+            srv, "MAX_CONCURRENT_PLANNING_RUNS", 2
+        ):
+            r1 = client.post("/api/runs", json={"data_path": "sample.fif", "directive": "Run 1"})
+            r2 = client.post("/api/runs", json={"data_path": "sample.fif", "directive": "Run 2"})
+            r3 = client.post("/api/runs", json={"data_path": "sample.fif", "directive": "Run 3"})
+            assert r1.status_code == 200
+            assert r2.status_code == 200
+            assert r3.status_code == 409
+            assert "Maximum concurrent planning runs" in r3.json()["detail"]
 
     def test_rejects_invalid_reference_run(self, client, data_dir):
         """Returns 400 for a reference run that doesn't exist."""

@@ -38,6 +38,7 @@ from fastapi.responses import FileResponse, JSONResponse
 from pydantic import BaseModel, Field
 
 from src.graph.workflow import build_workflow, close_default_checkpointer, _sweep_local_run_plots
+from src.tools.jupyter_exec import CURRENT_RUN_ID
 from src.tools.metadata_extractor import metadata_extractor
 from src.utils.logging_config import setup_logging
 from src.utils.path_resolver import scan_non_bids_directory, to_container_data_path
@@ -140,9 +141,9 @@ class AgentProgressCallbackHandler(BaseCallbackHandler):
         **kwargs: Any,
     ) -> None:
         phase_str = "executor"
-        global active_run
-        if active_run and active_run["run_id"] == self.run_id:
-            phase = active_run["phase"]
+        entry = _get_active_run(self.run_id)
+        if entry:
+            phase = entry["phase"]
             phase_str = phase.value if hasattr(phase, "value") else str(phase)
 
         message = "🤖 AI is generating thoughts and code..."
@@ -193,9 +194,9 @@ class AgentProgressCallbackHandler(BaseCallbackHandler):
             msg = f"Executing tool: {name}..."
 
         phase_str = "executor"
-        global active_run
-        if active_run and active_run["run_id"] == self.run_id:
-            phase = active_run["phase"]
+        entry = _get_active_run(self.run_id)
+        if entry:
+            phase = entry["phase"]
             phase_str = phase.value if hasattr(phase, "value") else str(phase)
 
         self._broadcast({
@@ -217,9 +218,9 @@ class AgentProgressCallbackHandler(BaseCallbackHandler):
         name, input_str = tool_info
 
         phase_str = "executor"
-        global active_run
-        if active_run and active_run["run_id"] == self.run_id:
-            phase = active_run["phase"]
+        entry = _get_active_run(self.run_id)
+        if entry:
+            phase = entry["phase"]
             phase_str = phase.value if hasattr(phase, "value") else str(phase)
 
         if name == "stateful_jupyter_exec":
@@ -300,13 +301,13 @@ class AgentProgressCallbackHandler(BaseCallbackHandler):
     ) -> None:
         meta = kwargs.get("metadata") or {}
         node_name = meta.get("langgraph_node") or (serialized or {}).get("name")
-        global active_run
-        if not active_run or active_run["run_id"] != self.run_id:
+        entry = _get_active_run(self.run_id)
+        if not entry:
             return
         if node_name == "critic":
             self.saw_chain_events = True
-            if active_run.get("phase") != RunPhase.REVIEWING:
-                active_run["phase"] = RunPhase.REVIEWING
+            if entry.get("phase") != RunPhase.REVIEWING:
+                entry["phase"] = RunPhase.REVIEWING
                 self._broadcast({
                     "type": "status",
                     "phase": RunPhase.REVIEWING.value,
@@ -317,8 +318,8 @@ class AgentProgressCallbackHandler(BaseCallbackHandler):
             self.iter_blocks_streamed = 0
             self.iter_plots_streamed = 0
             self.iter_streamed_plots = []
-            if active_run.get("phase") != RunPhase.EXECUTING:
-                active_run["phase"] = RunPhase.EXECUTING
+            if entry.get("phase") != RunPhase.EXECUTING:
+                entry["phase"] = RunPhase.EXECUTING
 
 # ---------------------------------------------------------------------------
 # Initialization & Paths
@@ -346,42 +347,40 @@ def _get_data_dir() -> str:
 
 async def _flush_active_run_on_shutdown() -> None:
     """Best-effort graceful flush of active Phase 3 work on backend shutdown."""
-    run = active_run
-    if not run:
-        return
-    phase = run.get("phase")
-    if phase not in (RunPhase.EXECUTING, RunPhase.REVIEWING, RunPhase.FINALIZING):
-        return
-    run_id = run.get("run_id")
-    if not run_id:
-        return
-    logger.warning("Backend shutdown received during %s for active run %s; flushing partial state.", phase, run_id)
-    cancel_ev = run.get("cancel_event")
-    if cancel_ev is not None:
-        cancel_ev.set()
-    try:
-        await asyncio.to_thread(
-            _persist_partial_run_artifacts,
-            run.get("graph_app"),
-            run_id,
-            run.get("callback_handler"),
-        )
-    except Exception as exc:
-        logger.warning("Shutdown partial artifact flush failed for %s: %s", run_id, exc)
-    try:
-        await asyncio.to_thread(
-            update_run_status,
-            DB_PATH,
-            run_id,
-            RunPhase.FAILED.value,
-            failure_reason="backend_shutdown",
-        )
-    except Exception as exc:
-        logger.warning("Shutdown status update failed for %s: %s", run_id, exc)
-    try:
-        await asyncio.to_thread(_cleanup_sandbox_kernel, True)
-    except Exception as exc:
-        logger.warning("Shutdown sandbox kernel cleanup failed for %s: %s", run_id, exc)
+    for run in _all_active_runs():
+        phase = run.get("phase")
+        if phase not in (RunPhase.EXECUTING, RunPhase.REVIEWING, RunPhase.FINALIZING):
+            continue
+        run_id = run.get("run_id")
+        if not run_id:
+            continue
+        logger.warning("Backend shutdown received during %s for active run %s; flushing partial state.", phase, run_id)
+        cancel_ev = run.get("cancel_event")
+        if cancel_ev is not None:
+            cancel_ev.set()
+        try:
+            await asyncio.to_thread(
+                _persist_partial_run_artifacts,
+                run.get("graph_app"),
+                run_id,
+                run.get("callback_handler"),
+            )
+        except Exception as exc:
+            logger.warning("Shutdown partial artifact flush failed for %s: %s", run_id, exc)
+        try:
+            await asyncio.to_thread(
+                update_run_status,
+                DB_PATH,
+                run_id,
+                RunPhase.FAILED.value,
+                failure_reason="backend_shutdown",
+            )
+        except Exception as exc:
+            logger.warning("Shutdown status update failed for %s: %s", run_id, exc)
+        try:
+            await asyncio.to_thread(_cleanup_sandbox_kernel, True, run_id)
+        except Exception as exc:
+            logger.warning("Shutdown sandbox kernel cleanup failed for %s: %s", run_id, exc)
 
 
 @asynccontextmanager
@@ -394,14 +393,20 @@ async def lifespan(app: FastAPI):
         yield
     finally:
         await _flush_active_run_on_shutdown()
-        if active_run is not None:
-            t = active_run.get("task")
+        pending_tasks = []
+        for entry in _all_active_runs():
+            t = entry.get("task")
             if t is not None and hasattr(t, "done") and not t.done():
                 t.cancel()
-                try:
-                    await asyncio.wait_for(asyncio.gather(t, return_exceptions=True), timeout=3.0)
-                except asyncio.TimeoutError:
-                    pass
+                pending_tasks.append(t)
+        if pending_tasks:
+            try:
+                await asyncio.wait_for(
+                    asyncio.gather(*pending_tasks, return_exceptions=True),
+                    timeout=3.0,
+                )
+            except asyncio.TimeoutError:
+                pass
         close_default_checkpointer()
 
 app = FastAPI(
@@ -433,15 +438,83 @@ MAX_EVENT_LOG_PLOT_BYTES = 32 * 1024 * 1024
 
 
 # ---------------------------------------------------------------------------
-# Single-session state
+# Concurrent Phase 0–2 planning registry + FIFO Phase 3 execution queue
 # ---------------------------------------------------------------------------
 
-active_run: Optional[dict] = None  # Holds run metadata while a graph is executing
+active_run: Optional[dict] = None  # Legacy alias synced for backward compatibility
+active_runs: dict[str, dict] = {}
+MAX_CONCURRENT_PLANNING_RUNS = max(
+    1, int(os.environ.get("MAX_CONCURRENT_PLANNING_RUNS", "8"))
+)
 _active_run_lock = asyncio.Lock()
+_vm_execution_locks: dict[int, asyncio.Lock] = {}
+_vm_execution_queue: list[str] = []
 
 
-def _prepare_run_kernel() -> None:
-    """Reset any cached Jupyter kernel before Phase 3 so runs do not share RAM state."""
+def _get_vm_execution_lock() -> asyncio.Lock:
+    """Return the sandbox execution lock bound to the active running event loop."""
+    loop = asyncio.get_running_loop()
+    lock = _vm_execution_locks.get(id(loop))
+    if lock is None:
+        lock = asyncio.Lock()
+        _vm_execution_locks[id(loop)] = lock
+    return lock
+
+
+def _get_active_run(run_id: str) -> Optional[dict]:
+    """Look up an active run in `active_runs`, falling back to legacy patched `active_run`."""
+    if not run_id:
+        return None
+    found = active_runs.get(run_id)
+    if found is not None:
+        return found
+    if active_run and active_run.get("run_id") == run_id:
+        return active_run
+    return None
+
+
+def _all_active_runs() -> list[dict]:
+    items = list(active_runs.values())
+    if active_run and active_run.get("run_id") not in active_runs:
+        items.append(active_run)
+    return items
+
+
+def _sync_legacy_active_run() -> None:
+    """Keep module-level `active_run` synced to the executing or most recent run."""
+    global active_run
+    if not active_runs:
+        # Preserve a directly-patched module-level `active_run` (legacy unit tests)
+        return
+    exec_phases = {RunPhase.EXECUTING, RunPhase.REVIEWING, RunPhase.FINALIZING}
+    for entry in active_runs.values():
+        if entry.get("phase") in exec_phases:
+            active_run = entry
+            return
+    active_run = next(iter(reversed(list(active_runs.values()))), None)
+
+
+def _register_active_run(run_id: str, run: dict) -> None:
+    active_runs[run_id] = run
+    _sync_legacy_active_run()
+
+
+def _unregister_active_run(run_id: str) -> None:
+    global active_run
+    active_runs.pop(run_id, None)
+    if run_id in _vm_execution_queue:
+        try:
+            _vm_execution_queue.remove(run_id)
+        except ValueError:
+            pass
+    if active_runs:
+        _sync_legacy_active_run()
+    elif active_run and active_run.get("run_id") == run_id:
+        active_run = None
+
+
+def _prepare_run_kernel(run_id: str | None = None) -> None:
+    """Reset any cached Jupyter kernel for `run_id` before Phase 3 so runs do not share RAM state."""
     from src import config as app_config
 
     if app_config.is_testing:
@@ -449,13 +522,13 @@ def _prepare_run_kernel() -> None:
     try:
         from src.tools.jupyter_exec import reset_run_kernel
 
-        reset_run_kernel()
+        reset_run_kernel(run_id=run_id)
     except Exception as e:
         logger.debug("Skipping sandbox kernel reset: %s", e)
 
 
-def _cleanup_sandbox_kernel(interrupt: bool = False) -> None:
-    """Best-effort interrupt and deletion of the active Jupyter kernel."""
+def _cleanup_sandbox_kernel(interrupt: bool = False, run_id: str | None = None) -> None:
+    """Best-effort interrupt and deletion of the active Jupyter kernel for `run_id`."""
     from src import config as app_config
 
     if app_config.is_testing:
@@ -464,8 +537,8 @@ def _cleanup_sandbox_kernel(interrupt: bool = False) -> None:
         from src.tools.jupyter_exec import delete_kernel, interrupt_kernel
 
         if interrupt:
-            interrupt_kernel()
-        delete_kernel()
+            interrupt_kernel(run_id=run_id)
+        delete_kernel(run_id=run_id)
     except Exception as e:
         logger.debug("Skipping sandbox kernel cleanup: %s", e)
 
@@ -474,6 +547,7 @@ class RunPhase(str, Enum):
     INGEST = "ingest"
     PLANNING = "planner"
     AWAITING_HITL = "awaiting_hitl"
+    QUEUED = "queued"
     EXECUTING = "executor"
     REVIEWING = "critic"
     FINALIZING = "finalizing"
@@ -825,13 +899,12 @@ async def _close_run_websockets(run: dict, code: int = 1000) -> None:
 
 
 async def _cancel_active_run(run_id: str, reason: str = "Run cancelled by user.") -> Optional[str]:
-    """Cancel the active run (accepts run_id or run name), notify observers, and clear lock."""
-    global active_run
+    """Cancel an active run (accepts run_id or run name), notify observers, and unregister it."""
     resolved_id = resolve_run_id(DB_PATH, run_id) or run_id
-    if not active_run or active_run["run_id"] != resolved_id:
+    run = _get_active_run(resolved_id)
+    if not run:
         return None
-
-    run = active_run
+    entered_phase_3 = run.get("phase") in {RunPhase.EXECUTING, RunPhase.REVIEWING, RunPhase.FINALIZING}
     run["phase"] = RunPhase.FAILED
     run["cancelled"] = True
     cancel_ev = run.get("cancel_event")
@@ -870,12 +943,15 @@ async def _cancel_active_run(run_id: str, reason: str = "Run cancelled by user."
     await _close_run_websockets(run, code=1000)
     if run.get("task"):
         run["task"].cancel()
-    active_run = None
+    _unregister_active_run(resolved_id)
     update_run_status(DB_PATH, resolved_id, RunPhase.FAILED.value, failure_reason="cancelled")
-    try:
-        asyncio.get_running_loop().create_task(asyncio.to_thread(_cleanup_sandbox_kernel, True))
-    except RuntimeError:
-        pass
+    if entered_phase_3:
+        try:
+            asyncio.get_running_loop().create_task(
+                asyncio.to_thread(_cleanup_sandbox_kernel, True, resolved_id)
+            )
+        except RuntimeError:
+            pass
     return resolved_id
 
 
@@ -931,20 +1007,22 @@ def _persist_partial_run_artifacts(
 async def run_execution_loop(run_id: str, resume_from_hitl: bool = False):
     """
     Background execution loop for the LangGraph workflow.
-    Emits events to all connected observers via registered websockets
-    and preserves event history in an in-memory event log.
+    Supports concurrent Phase 0–2 planning and serializes Phase 3–4 execution
+    through a FIFO queue with per-run Jupyter kernel isolation.
     """
-    global active_run
-    run = active_run
-    if not run or run["run_id"] != run_id:
+    run = _get_active_run(run_id)
+    if not run:
         return
 
     entered_phase_3 = False
+    vm_lock_acquired = False
+    vm_lock: Optional[asyncio.Lock] = None
+    run_ctx_token = CURRENT_RUN_ID.set(run_id)
     graph_app = None
     cb: Optional[AgentProgressCallbackHandler] = None
 
     async def broadcast_event(event: dict):
-        if not active_run or active_run["run_id"] != run_id:
+        if _get_active_run(run_id) is None:
             return
         await _broadcast_to_run(run, event)
 
@@ -989,8 +1067,8 @@ async def run_execution_loop(run_id: str, resume_from_hitl: bool = False):
                         "message": f"Metadata extraction failed: {str(e)}",
                     }
                 )
-                if active_run and active_run["run_id"] == run_id:
-                    active_run = None
+                if _get_active_run(run_id) is not None:
+                    _unregister_active_run(run_id)
                 return
 
             # Build the graph
@@ -1069,7 +1147,7 @@ async def run_execution_loop(run_id: str, resume_from_hitl: bool = False):
             await run["hitl_event"].wait()
 
             # Check if cancelled while waiting
-            if not active_run or active_run["run_id"] != run_id:
+            if _get_active_run(run_id) is None:
                 logger.info("Run %s: Execution aborted during HITL wait.", run_id)
                 return
 
@@ -1137,9 +1215,39 @@ async def run_execution_loop(run_id: str, resume_from_hitl: bool = False):
                 update_run_status(DB_PATH, run_id, RunPhase.EXECUTING.value)
                 break
 
+        # FIFO queue: serialize only Phase 3–4 execution across concurrent planning runs
+        vm_lock = _get_vm_execution_lock()
+        if vm_lock.locked():
+            if run_id not in _vm_execution_queue:
+                _vm_execution_queue.append(run_id)
+            pos = _vm_execution_queue.index(run_id) + 1
+            run["phase"] = RunPhase.QUEUED
+            await asyncio.to_thread(update_run_status, DB_PATH, run_id, RunPhase.QUEUED.value)
+            await broadcast_event(
+                {
+                    "type": "status",
+                    "phase": RunPhase.QUEUED.value,
+                    "message": f"⏳ Queued for sandbox execution (position #{pos})...",
+                    "queue_position": pos,
+                }
+            )
+        await vm_lock.acquire()
+        vm_lock_acquired = True
+        if run_id in _vm_execution_queue:
+            try:
+                _vm_execution_queue.remove(run_id)
+            except ValueError:
+                pass
+        if _get_active_run(run_id) is None or run.get("cancelled"):
+            return
+        CURRENT_RUN_ID.set(run_id)
+        run["phase"] = RunPhase.EXECUTING
+        if run_id in active_runs:
+            _sync_legacy_active_run()
+
         # Ensure the per-run sandbox output directory exists and kernel is fresh before Phase 3 execution
         os.makedirs(os.path.join(OUTPUT_DIR, run_id), exist_ok=True)
-        await asyncio.to_thread(_prepare_run_kernel)
+        await asyncio.to_thread(_prepare_run_kernel, run_id)
         entered_phase_3 = True
 
         # --- Phase 3: Executor → Critic loop (streamed live) ---
@@ -1176,7 +1284,7 @@ async def run_execution_loop(run_id: str, resume_from_hitl: bool = False):
 
         async def handle_phase2_node(node_name: str, node_data: dict) -> bool:
             nonlocal critic_attempt
-            if not active_run or active_run["run_id"] != run_id:
+            if _get_active_run(run_id) is None:
                 logger.info("Run %s: Execution cancelled during executor/critic loop.", run_id)
                 return False
 
@@ -1394,16 +1502,23 @@ async def run_execution_loop(run_id: str, resume_from_hitl: bool = False):
     finally:
         if entered_phase_3:
             try:
-                await asyncio.to_thread(_cleanup_sandbox_kernel, bool(run.get("cancelled")))
+                await asyncio.to_thread(_cleanup_sandbox_kernel, bool(run.get("cancelled")), run_id)
             except Exception:
+                pass
+        if vm_lock_acquired and vm_lock is not None:
+            try:
+                vm_lock.release()
+            except RuntimeError:
                 pass
         try:
             await _close_run_websockets(run, code=1000)
         except Exception:
             pass
-        # Clear active run lock if this run is still the active one
-        if active_run and active_run["run_id"] == run_id:
-            active_run = None
+        _unregister_active_run(run_id)
+        try:
+            CURRENT_RUN_ID.reset(run_ctx_token)
+        except ValueError:
+            pass
 
 
 @app.post("/api/runs", response_model=CreateRunResponse)
@@ -1413,16 +1528,14 @@ async def create_run(req: CreateRunRequest):
 
     Validates the data path, extracts metadata, and prepares the initial state.
     Starts the graph execution inside a managed background asyncio Task.
-    Returns 409 if a run is already active.
+    Allows concurrent Phase 0–2 planning runs up to MAX_CONCURRENT_PLANNING_RUNS.
     """
-    global active_run
-
     async with _active_run_lock:
-        if active_run is not None:
+        if len(_all_active_runs()) >= MAX_CONCURRENT_PLANNING_RUNS:
             raise HTTPException(
                 status_code=409,
-                detail=f"A run is already active: {active_run['run_id']}. "
-                "Wait for it to complete or cancel it.",
+                detail=f"Maximum concurrent planning runs ({MAX_CONCURRENT_PLANNING_RUNS}) reached. "
+                "Wait for an active run to finish or cancel one.",
             )
 
         # Security: resolve and ensure data_path stays strictly inside DATA_DIR
@@ -1516,7 +1629,7 @@ async def create_run(req: CreateRunRequest):
 
         # Register the active run under INGEST phase
         run_iso_timestamp = datetime.now().isoformat()
-        active_run = {
+        run_entry = {
             "run_id": thread_id,
             "name": clean_name,
             "timestamp": run_iso_timestamp,
@@ -1546,6 +1659,7 @@ async def create_run(req: CreateRunRequest):
             "cancelled": False,
             "error": None,
         }
+        _register_active_run(thread_id, run_entry)
 
         # Insert into SQLite database index and launch background task atomically
         try:
@@ -1565,9 +1679,9 @@ async def create_run(req: CreateRunRequest):
 
             # Spawn background task
             task = asyncio.create_task(run_execution_loop(thread_id))
-            active_run["task"] = task
+            run_entry["task"] = task
         except Exception:
-            active_run = None
+            _unregister_active_run(thread_id)
             raise
 
         logger.info("Created and started run %s in ingest phase for data path: %s", thread_id, req.data_path)
@@ -1588,7 +1702,8 @@ async def rename_run(run_id: str, req: UpdateRunRequest):
     """Assign/update a human-readable name and/or protocol-template flag for a run."""
     resolved_id = await asyncio.to_thread(resolve_run_id, DB_PATH, run_id) or run_id
     run_record = await asyncio.to_thread(get_run_by_id, DB_PATH, resolved_id)
-    is_active = bool(active_run and active_run["run_id"] == resolved_id)
+    active_entry = _get_active_run(resolved_id)
+    is_active = active_entry is not None
     if not run_record and not is_active:
         raise HTTPException(status_code=404, detail=f"Run '{run_id}' not found.")
 
@@ -1596,11 +1711,11 @@ async def rename_run(run_id: str, req: UpdateRunRequest):
     if "name" not in fields_set and "is_template" not in fields_set:
         raise HTTPException(status_code=400, detail="Provide 'name' and/or 'is_template' to update.")
 
-    final_name = (run_record or {}).get("name") if run_record else (active_run.get("name") if is_active else None)
+    final_name = (run_record or {}).get("name") if run_record else (active_entry.get("name") if active_entry else None)
     final_is_template = bool(
         (run_record or {}).get("is_template")
         if run_record
-        else (active_run.get("is_template") if is_active else False)
+        else (active_entry.get("is_template") if active_entry else False)
     )
     mem_updates: dict[str, Any] = {}
 
@@ -1614,8 +1729,8 @@ async def rename_run(run_id: str, req: UpdateRunRequest):
             raise HTTPException(status_code=404, detail=f"Run '{run_id}' not found.")
         final_name = clean_name
         mem_updates["name"] = clean_name
-        if is_active and active_run is not None:
-            active_run["name"] = clean_name
+        if active_entry is not None:
+            active_entry["name"] = clean_name
 
     if "is_template" in fields_set and req.is_template is not None:
         template_flag = bool(req.is_template)
@@ -1624,8 +1739,8 @@ async def rename_run(run_id: str, req: UpdateRunRequest):
             raise HTTPException(status_code=404, detail=f"Run '{run_id}' not found.")
         final_is_template = template_flag
         mem_updates["is_template"] = template_flag
-        if is_active and active_run is not None:
-            active_run["is_template"] = template_flag
+        if active_entry is not None:
+            active_entry["is_template"] = template_flag
 
     if mem_updates:
         await asyncio.to_thread(_update_run_memory_fields, resolved_id, mem_updates)
@@ -1903,32 +2018,33 @@ async def get_run_state(run_id: str):
     resolved_id = await asyncio.to_thread(resolve_run_id, DB_PATH, run_id) or run_id
 
     # Check active run first
-    if active_run and active_run["run_id"] == resolved_id:
-        ref_id = active_run.get("reference_run_id")
-        ref_ids = active_run.get("reference_run_ids") or ([ref_id] if ref_id else [])
+    active_entry = _get_active_run(resolved_id)
+    if active_entry is not None:
+        ref_id = active_entry.get("reference_run_id")
+        ref_ids = active_entry.get("reference_run_ids") or ([ref_id] if ref_id else [])
         ref_names = await asyncio.to_thread(_resolve_reference_run_names, ref_ids) if ref_ids else {}
         result = {
             "run_id": resolved_id,
-            "name": active_run.get("name"),
-            "timestamp": active_run.get("timestamp"),
-            "summary": active_run.get("summary"),
-            "is_template": bool(active_run.get("is_template", False)),
+            "name": active_entry.get("name"),
+            "timestamp": active_entry.get("timestamp"),
+            "summary": active_entry.get("summary"),
+            "is_template": bool(active_entry.get("is_template", False)),
             "reference_run_id": ref_id,
             "reference_run_ids": ref_ids,
             "reference_run_name": ref_names.get(ref_id) if ref_id else None,
             "reference_run_names": ref_names,
-            "reuse_mode": active_run.get("reuse_mode") or "adapt_to_dataset",
-            "plan_kind": active_run.get("plan_kind") or "plan_ready",
-            "phase": active_run["phase"],
+            "reuse_mode": active_entry.get("reuse_mode") or "adapt_to_dataset",
+            "plan_kind": active_entry.get("plan_kind") or "plan_ready",
+            "phase": active_entry["phase"],
             "state": {
-                "user_directive": active_run.get("directive", ""),
-                "data_path": active_run.get("container_data_path", ""),
+                "user_directive": active_entry.get("directive", ""),
+                "data_path": active_entry.get("container_data_path", ""),
             },
         }
-        if active_run["graph_app"] and active_run["graph_config"]:
+        if active_entry["graph_app"] and active_entry["graph_config"]:
             try:
                 state = await asyncio.to_thread(
-                    active_run["graph_app"].get_state, active_run["graph_config"]
+                    active_entry["graph_app"].get_state, active_entry["graph_config"]
                 )
                 if state and state.values:
                     result["state"] = {
@@ -1938,7 +2054,7 @@ async def get_run_state(run_id: str):
                     }
             except Exception:
                 pass
-        cb = active_run.get("callback_handler")
+        cb = active_entry.get("callback_handler")
         if cb is not None:
             if len(cb.streamed_code_blocks) > len(result["state"].get("executed_code_blocks") or []):
                 result["state"]["executed_code_blocks"] = list(cb.streamed_code_blocks)
@@ -2357,11 +2473,11 @@ async def _rehydrate_hitl_run(resolved_id: str) -> Optional[dict]:
     Rehydrate an `awaiting_hitl` run from `runs_index` + LangGraph checkpointer
     after backend restarts.
 
-    Caller must hold `_active_run_lock` and ensure `active_run is None`.
+    Caller must hold `_active_run_lock`.
     """
-    global active_run
-    if active_run is not None:
-        return active_run if active_run["run_id"] == resolved_id else None
+    existing = _get_active_run(resolved_id)
+    if existing is not None:
+        return existing
 
     run_record = await asyncio.to_thread(get_run_by_id, DB_PATH, resolved_id)
     if not run_record or run_record.get("status") != RunPhase.AWAITING_HITL.value:
@@ -2429,13 +2545,13 @@ async def _rehydrate_hitl_run(resolved_id: str) -> Optional[dict]:
         "cancelled": False,
         "error": None,
     }
-    active_run = rehydrated
+    _register_active_run(resolved_id, rehydrated)
     try:
         rehydrated["task"] = asyncio.create_task(
             run_execution_loop(resolved_id, resume_from_hitl=True)
         )
     except Exception:
-        active_run = None
+        _unregister_active_run(resolved_id)
         raise
     logger.info("Rehydrated awaiting_hitl run %s from checkpointer.", resolved_id)
     return rehydrated
@@ -2445,23 +2561,10 @@ async def _rehydrate_hitl_run(resolved_id: str) -> Optional[dict]:
 async def submit_hitl_decision(run_id: str, req: HitlDecisionRequest):
     """Submit an HITL plan approval, revision feedback, or rejection over REST."""
     resolved_id = await asyncio.to_thread(resolve_run_id, DB_PATH, run_id) or run_id
-    target_run = active_run if (active_run and active_run["run_id"] == resolved_id) else None
+    target_run = _get_active_run(resolved_id)
     if target_run is None:
-        if active_run is not None:
-            raise HTTPException(
-                status_code=409,
-                detail=f"Another run is currently active: {active_run['run_id']}.",
-            )
         async with _active_run_lock:
-            if active_run is None:
-                target_run = await _rehydrate_hitl_run(resolved_id)
-            elif active_run["run_id"] == resolved_id:
-                target_run = active_run
-            else:
-                raise HTTPException(
-                    status_code=409,
-                    detail=f"Another run is currently active: {active_run['run_id']}.",
-                )
+            target_run = _get_active_run(resolved_id) or await _rehydrate_hitl_run(resolved_id)
     if target_run is None:
         raise HTTPException(status_code=404, detail="Run not found or not active.")
     ok, status_code, detail = _accept_hitl_decision(target_run, req.decision, req.feedback)
@@ -2489,7 +2592,7 @@ async def delete_run(
 ):
     """Permanently delete a past run (database entry, checkpoints, and output artifacts)."""
     resolved_id = resolve_run_id(DB_PATH, run_id) or run_id
-    if active_run and active_run["run_id"] == resolved_id:
+    if _get_active_run(resolved_id) is not None:
         raise HTTPException(
             status_code=409,
             detail="Cannot delete an active run. Cancel it first.",
@@ -2532,13 +2635,12 @@ async def stream_run(websocket: WebSocket, run_id: str, last_seq: int = Query(0,
 
     resolved_id = resolve_run_id(DB_PATH, run_id) or run_id
 
-    # Validate that this run exists and is the active run (or rehydrate awaiting_hitl)
-    if not active_run or active_run["run_id"] != resolved_id:
-        if active_run is None:
-            async with _active_run_lock:
-                if active_run is None:
-                    await _rehydrate_hitl_run(resolved_id)
-    if not active_run or active_run["run_id"] != resolved_id:
+    # Validate that this run exists and is active (or rehydrate awaiting_hitl)
+    run = _get_active_run(resolved_id)
+    if run is None:
+        async with _active_run_lock:
+            run = _get_active_run(resolved_id) or await _rehydrate_hitl_run(resolved_id)
+    if run is None:
         await websocket.send_json(
             {
                 "type": "error",
@@ -2549,7 +2651,6 @@ async def stream_run(websocket: WebSocket, run_id: str, last_seq: int = Query(0,
         await websocket.close(code=1008)
         return
 
-    run = active_run
     lock = run.setdefault("event_lock", asyncio.Lock())
     websockets_set = run.setdefault("websockets", set())
 
@@ -2573,8 +2674,8 @@ async def stream_run(websocket: WebSocket, run_id: str, last_seq: int = Query(0,
 
     try:
         while True:
-            # If the run has finished and active_run cleared, exit the listener loop
-            if not active_run or active_run["run_id"] != resolved_id:
+            # If the run has finished and been unregistered, exit the listener loop
+            if _get_active_run(resolved_id) is None:
                 break
 
             data = await websocket.receive_text()

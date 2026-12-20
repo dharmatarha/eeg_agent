@@ -1,3 +1,4 @@
+import contextvars
 import json
 import ipaddress
 import urllib.parse
@@ -113,31 +114,49 @@ def _get_http_timeout() -> float:
 
 
 kernel_id = None
+CURRENT_RUN_ID: contextvars.ContextVar[str] = contextvars.ContextVar(
+    "eeg_current_run_id", default="default"
+)
+_kernels_by_run: dict[str, str] = {}
 _sandbox_env_cache: dict[str, dict] = {}
 _KERNEL_LOCK = threading.RLock()
 
 
-def _reset_cached_kernel() -> None:
-    """Clear the cached kernel ID and its probed environment info."""
+def _reset_cached_kernel(run_id: str | None = None) -> None:
+    """Clear the cached kernel ID (for one run or all runs) and its probed environment info."""
     global kernel_id
     with _KERNEL_LOCK:
+        if run_id is not None:
+            rid = run_id.strip() or "default"
+            removed = _kernels_by_run.pop(rid, None)
+            if removed:
+                _sandbox_env_cache.pop(removed, None)
+            if removed and removed == kernel_id:
+                kernel_id = next(iter(_kernels_by_run.values()), None)
+            return
         if kernel_id:
             _sandbox_env_cache.pop(kernel_id, None)
+        for existing in list(_kernels_by_run.values()):
+            _sandbox_env_cache.pop(existing, None)
+        _kernels_by_run.clear()
         kernel_id = None
 
 
-def get_cached_sandbox_runtime_info() -> dict | None:
+def get_cached_sandbox_runtime_info(run_id: str | None = None) -> dict | None:
     """Return cached probe info for the active kernel without spawning or executing."""
+    rid = (run_id or CURRENT_RUN_ID.get() or "default").strip() or "default"
     with _KERNEL_LOCK:
-        if not kernel_id:
+        active_kid = _kernels_by_run.get(rid) or kernel_id
+        if not active_kid:
             return None
-        return _sandbox_env_cache.get(kernel_id)
+        return _sandbox_env_cache.get(active_kid)
 
 
-def interrupt_kernel(kid: str | None = None) -> bool:
+def interrupt_kernel(kid: str | None = None, run_id: str | None = None) -> bool:
     """Best-effort interrupt of an active Jupyter kernel (e.g. on timeout or run cancel)."""
+    rid = (run_id or CURRENT_RUN_ID.get() or "default").strip() or "default"
     with _KERNEL_LOCK:
-        target_kid = kid or kernel_id
+        target_kid = kid or _kernels_by_run.get(rid) or kernel_id
     if not target_kid:
         return False
     try:
@@ -158,11 +177,12 @@ def interrupt_kernel(kid: str | None = None) -> bool:
         return False
 
 
-def delete_kernel(kid: str | None = None) -> bool:
+def delete_kernel(kid: str | None = None, run_id: str | None = None) -> bool:
     """Best-effort deletion of a Jupyter kernel so RAM state never leaks across runs."""
     global kernel_id
+    rid = (run_id or CURRENT_RUN_ID.get() or "default").strip() or "default"
     with _KERNEL_LOCK:
-        target_kid = kid or kernel_id
+        target_kid = kid or _kernels_by_run.get(rid) or kernel_id
     if not target_kid:
         return False
     try:
@@ -183,21 +203,24 @@ def delete_kernel(kid: str | None = None) -> bool:
         return False
     finally:
         with _KERNEL_LOCK:
+            for k_run, k_val in list(_kernels_by_run.items()):
+                if k_val == target_kid:
+                    _kernels_by_run.pop(k_run, None)
+            _sandbox_env_cache.pop(target_kid, None)
             if target_kid == kernel_id:
-                _reset_cached_kernel()
-            else:
-                _sandbox_env_cache.pop(target_kid, None)
+                kernel_id = next(iter(_kernels_by_run.values()), None)
 
 
-def reset_run_kernel() -> None:
+def reset_run_kernel(run_id: str | None = None) -> None:
     """Delete cached or leftover gateway kernels before starting a new run's execution phase."""
+    rid = (run_id or CURRENT_RUN_ID.get() or "default").strip() or "default"
     with _KERNEL_LOCK:
-        current_kid = kernel_id
+        current_kid = _kernels_by_run.get(rid) or (kernel_id if run_id is None else None)
     if current_kid:
-        delete_kernel(current_kid)
+        delete_kernel(current_kid, run_id=rid)
         return
 
-    _reset_cached_kernel()
+    _reset_cached_kernel(run_id=rid if run_id is not None else None)
     try:
         gateway_url = _get_gateway_url()
         token = _get_jupyter_token()
@@ -215,49 +238,57 @@ def reset_run_kernel() -> None:
         logger.debug("Skipping leftover gateway kernel cleanup: %s", e)
 
 
-def get_or_create_kernel():
+def get_or_create_kernel(run_id: str | None = None):
     global kernel_id
+    rid = (run_id or CURRENT_RUN_ID.get() or "default").strip() or "default"
     gateway_url = _get_gateway_url()
     token = _get_jupyter_token()
     http_timeout = _get_http_timeout()
     headers = {"Authorization": f"token {token}"} if token else {}
 
     with _KERNEL_LOCK:
+        cached_kid = _kernels_by_run.get(rid) or (kernel_id if run_id is None else None)
         # 1. Verify cached kernel_id directly (works even when listing kernels is disabled)
-        if kernel_id:
-            logger.debug("Verifying cached Jupyter kernel %s at %s...", kernel_id, gateway_url)
+        if cached_kid:
+            logger.debug("Verifying cached Jupyter kernel %s at %s...", cached_kid, gateway_url)
             try:
-                req = urllib.request.Request(f"{gateway_url}/api/kernels/{kernel_id}", headers=headers)
+                req = urllib.request.Request(f"{gateway_url}/api/kernels/{cached_kid}", headers=headers)
                 with _urlopen_gateway(req, timeout=http_timeout) as response:
                     json.loads(response.read().decode())
-                    logger.info("Reusing existing Jupyter kernel: %s", kernel_id)
-                    return kernel_id
+                    _kernels_by_run[rid] = cached_kid
+                    kernel_id = cached_kid
+                    logger.info("Reusing existing Jupyter kernel: %s", cached_kid)
+                    return cached_kid
             except (urllib.error.URLError, TimeoutError, OSError) as e:
-                logger.warning("Cached Jupyter kernel %s is no longer available (%s); resetting.", kernel_id, e)
-                _reset_cached_kernel()
+                logger.warning("Cached Jupyter kernel %s is no longer available (%s); resetting.", cached_kid, e)
+                _reset_cached_kernel(run_id=rid)
 
         logger.debug("Checking for active Jupyter kernels at %s...", gateway_url)
-        # 2. Try to list existing kernels (e.g., across backend restarts)
-        try:
-            req = urllib.request.Request(f"{gateway_url}/api/kernels", headers=headers)
-            with _urlopen_gateway(req, timeout=http_timeout) as response:
-                kernels = json.loads(response.read().decode())
-                if kernels:
-                    kernel_id = kernels[0]['id']
-                    logger.info("Reusing existing Jupyter kernel: %s", kernel_id)
-                    return kernel_id
-        except (urllib.error.URLError, TimeoutError, OSError) as e:
-            logger.debug("Could not list Jupyter kernels (%s); will create a new kernel.", e)
+        # 2. Try to list existing kernels (only reuse when no explicit run_id isolation requested)
+        if run_id is None and not _kernels_by_run:
+            try:
+                req = urllib.request.Request(f"{gateway_url}/api/kernels", headers=headers)
+                with _urlopen_gateway(req, timeout=http_timeout) as response:
+                    kernels = json.loads(response.read().decode())
+                    if kernels:
+                        kernel_id = kernels[0]['id']
+                        _kernels_by_run[rid] = kernel_id
+                        logger.info("Reusing existing Jupyter kernel: %s", kernel_id)
+                        return kernel_id
+            except (urllib.error.URLError, TimeoutError, OSError) as e:
+                logger.debug("Could not list Jupyter kernels (%s); will create a new kernel.", e)
 
-        logger.info("Creating a new Jupyter kernel...")
+        logger.info("Creating a new Jupyter kernel for run '%s'...", rid)
         # 3. Create new kernel if none exist
         req = urllib.request.Request(f"{gateway_url}/api/kernels", headers=headers, method="POST")
         try:
             with _urlopen_gateway(req, timeout=http_timeout) as response:
                 kernel_info = json.loads(response.read().decode())
-                kernel_id = kernel_info['id']
-                logger.info("Successfully created new Jupyter kernel: %s", kernel_id)
-                return kernel_id
+                new_kid = kernel_info['id']
+                _kernels_by_run[rid] = new_kid
+                kernel_id = new_kid
+                logger.info("Successfully created new Jupyter kernel: %s (run=%s)", new_kid, rid)
+                return new_kid
         except (urllib.error.URLError, TimeoutError, OSError) as e:
             logger.error("Failed to connect to Jupyter Kernel Gateway: %s", e)
             raise ConnectionError(f"Failed to connect to Jupyter Kernel Gateway: {e}")

@@ -82,6 +82,7 @@ export type RunPhase =
   | "ingest"
   | "planner"
   | "awaiting_hitl"
+  | "queued"
   | "executor"
   | "critic"
   | "finalizing"

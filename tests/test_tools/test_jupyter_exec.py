@@ -587,3 +587,37 @@ def test_probe_sandbox_environment_suppresses_parent_callbacks(mock_create_conne
     assert info == probe_payload
     assert seen == []
 
+
+@patch("urllib.request.urlopen")
+def test_per_run_kernel_isolation(mock_urlopen):
+    created = []
+
+    def side_effect(req, *args, **kwargs):
+        resp = MagicMock()
+        resp.__enter__.return_value = resp
+        if req.get_method() == "POST":
+            kid = f"kernel-{len(created) + 1}"
+            created.append(kid)
+            resp.read.return_value = json.dumps({"id": kid}).encode("utf-8")
+            return resp
+        if req.get_method() == "DELETE":
+            resp.read.return_value = b""
+            return resp
+        resp.read.return_value = json.dumps({"id": req.full_url.rsplit("/", 1)[-1]}).encode("utf-8")
+        return resp
+
+    mock_urlopen.side_effect = side_effect
+
+    k1 = get_or_create_kernel(run_id="run_a")
+    k2 = get_or_create_kernel(run_id="run_b")
+    assert k1 == "kernel-1"
+    assert k2 == "kernel-2"
+    assert k1 != k2
+    assert get_or_create_kernel(run_id="run_a") == "kernel-1"
+    assert get_or_create_kernel(run_id="run_b") == "kernel-2"
+
+    # Deleting run_a's kernel must leave run_b's mapping intact
+    assert jupyter_exec_mod.delete_kernel(run_id="run_a") is True
+    assert "run_a" not in jupyter_exec_mod._kernels_by_run
+    assert jupyter_exec_mod._kernels_by_run["run_b"] == "kernel-2"
+

@@ -19,6 +19,7 @@ const ACTIVE_STATUS_LABELS: Record<string, string> = {
   ingest: "Ingesting",
   planner: "Planning",
   awaiting_hitl: "Awaiting HITL",
+  queued: "Queued",
   executor: "Executing",
   critic: "Reviewing",
   finalizing: "Finalizing",

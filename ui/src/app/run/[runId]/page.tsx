@@ -50,6 +50,10 @@ const phaseBadge: Record<string, { label: string; color: string }> = {
     label: "Awaiting Review",
     color: "bg-amber-500/20 text-amber-400 animate-pulse",
   },
+  queued: {
+    label: "Queued",
+    color: "bg-amber-500/15 text-amber-300 animate-pulse",
+  },
   executor: { label: "Executing", color: "bg-purple-500/20 text-purple-400" },
   critic: { label: "Reviewing", color: "bg-cyan-500/20 text-cyan-400" },
   finalizing: {
