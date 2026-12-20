@@ -35,6 +35,7 @@ export function RunHistory({ refreshKey = 0 }: RunHistoryProps) {
   const [runs, setRuns] = useState<RunSummary[]>([]);
   const [loading, setLoading] = useState(true);
   const [query, setQuery] = useState("");
+  const [selectedTag, setSelectedTag] = useState<string | null>(null);
   const [requiresAdminKey, setRequiresAdminKey] = useState(false);
   const [confirmDeleteRun, setConfirmDeleteRun] = useState<RunSummary | null>(null);
   const [adminKey, setAdminKey] = useState("");
@@ -103,13 +104,25 @@ export function RunHistory({ refreshKey = 0 }: RunHistoryProps) {
     );
   }
 
-  const activeRuns = runs.filter(
+  const allStudyTags = Array.from(
+    new Set(
+      runs
+        .map((r) => (r.study_tag || "").trim())
+        .filter((t): t is string => Boolean(t))
+    )
+  ).sort((a, b) => a.localeCompare(b));
+
+  const visibleRuns = selectedTag
+    ? runs.filter((r) => (r.study_tag || "").trim().toLowerCase() === selectedTag.toLowerCase())
+    : runs;
+
+  const activeRuns = visibleRuns.filter(
     (run) =>
       run.status &&
       run.status !== "completed" &&
       run.status !== "failed"
   );
-  const pastRuns = runs.filter(
+  const pastRuns = visibleRuns.filter(
     (run) =>
       !run.status ||
       run.status === "completed" ||
@@ -156,6 +169,37 @@ export function RunHistory({ refreshKey = 0 }: RunHistoryProps) {
           </button>
         )}
       </div>
+
+      {/* Study tag filter pills */}
+      {allStudyTags.length > 0 && (
+        <div className="flex flex-wrap gap-1 px-1">
+          <button
+            type="button"
+            onClick={() => setSelectedTag(null)}
+            className={`text-[10px] px-2 py-0.5 rounded-full border cursor-pointer ${
+              selectedTag === null
+                ? "bg-cyan-500/20 text-cyan-200 border-cyan-500/40"
+                : "bg-slate-800/60 text-slate-400 border-white/10 hover:text-slate-200"
+            }`}
+          >
+            All
+          </button>
+          {allStudyTags.map((tag) => (
+            <button
+              key={tag}
+              type="button"
+              onClick={() => setSelectedTag((prev) => (prev === tag ? null : tag))}
+              className={`text-[10px] font-mono px-2 py-0.5 rounded-full border truncate max-w-[140px] cursor-pointer ${
+                selectedTag === tag
+                  ? "bg-cyan-500/20 text-cyan-200 border-cyan-500/40"
+                  : "bg-slate-800/60 text-slate-400 border-white/10 hover:text-slate-200"
+              }`}
+            >
+              #{tag}
+            </button>
+          ))}
+        </div>
+      )}
 
       {/* Inline delete confirmation */}
       {confirmDeleteRun && (
@@ -322,6 +366,13 @@ export function RunHistory({ refreshKey = 0 }: RunHistoryProps) {
                     <p className="text-xs text-slate-500 truncate mt-0.5 pl-5">
                       {run.summary || run.directive?.slice(0, 50)}
                     </p>
+                    {run.study_tag && (
+                      <div className="pl-5 mt-1">
+                        <span className="inline-block text-[10px] font-mono px-1.5 py-0.2 rounded bg-cyan-500/10 text-cyan-300 border border-cyan-500/20 truncate max-w-full">
+                          #{run.study_tag}
+                        </span>
+                      </div>
+                    )}
                   </Link>
                   <button
                     type="button"

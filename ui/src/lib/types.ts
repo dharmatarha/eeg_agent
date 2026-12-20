@@ -136,7 +136,10 @@ export interface BrowseResponse {
   tree: FileTreeNode[];
 }
 
-export type ReuseMode = "adapt_to_dataset" | "strict_replicate";
+export type ReuseMode =
+  | "adapt_to_dataset"
+  | "strict_replicate"
+  | "followup_derivatives";
 
 export interface MethodologySummary {
   schema_version?: number;
@@ -191,6 +194,7 @@ export interface RunMemoryPreview {
   status?: string;
   is_approved?: boolean | null;
   is_template?: boolean;
+  study_tag?: string | null;
   summary?: string | null;
   directive?: string | null;
   reuse_mode?: ReuseMode;
@@ -216,6 +220,7 @@ export interface RunSummary {
   reference_run_id?: string | null;
   reference_run_ids?: string[];
   is_template?: boolean;
+  study_tag?: string | null;
 }
 
 export interface CreateRunRequest {
@@ -225,6 +230,7 @@ export interface CreateRunRequest {
   reference_run_ids?: string[];
   name?: string;
   reuse_mode?: ReuseMode;
+  study_tag?: string;
 }
 
 export interface CreateRunResponse {
@@ -233,6 +239,8 @@ export interface CreateRunResponse {
   container_data_path: string;
   is_bids: boolean;
   name?: string | null;
+  study_tag?: string | null;
+  reuse_mode?: ReuseMode;
   reference_run_id?: string | null;
   reference_run_ids?: string[];
 }

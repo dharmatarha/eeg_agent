@@ -483,3 +483,57 @@ def test_db_lineage_and_templates_persistence_and_migration(temp_db_path):
     assert get_run_by_id(temp_db_path, "run_child_1")["reference_run_id"] == "run_parent_2"
     assert get_run_by_id(temp_db_path, "run_child_1")["reference_run_ids"] == ["run_parent_2"]
 
+
+def test_db_study_tag_migration_filter_and_update(temp_db_path):
+    """Verify study_tag migration, exact case-insensitive filter, search, and update."""
+    from src.web.db import update_run_study_tag
+
+    conn = sqlite3.connect(temp_db_path)
+    conn.execute(
+        """
+        CREATE TABLE runs_index (
+            run_id TEXT PRIMARY KEY,
+            timestamp TEXT NOT NULL,
+            directive TEXT NOT NULL,
+            status TEXT NOT NULL,
+            is_approved INTEGER,
+            data_path TEXT NOT NULL,
+            name TEXT,
+            summary TEXT,
+            failure_reason TEXT,
+            reference_run_id TEXT,
+            reference_run_ids TEXT,
+            is_template INTEGER NOT NULL DEFAULT 0
+        )
+        """
+    )
+    conn.commit()
+    conn.close()
+
+    init_db(temp_db_path)
+    insert_run(
+        db_path=temp_db_path,
+        run_id="run_tag_1",
+        timestamp="2026-12-20T10:00:00",
+        directive="ERP oddball",
+        status="completed",
+        is_approved=True,
+        data_path="/mnt/data/a.fif",
+        study_tag="pilot-n20",
+    )
+    insert_run(
+        db_path=temp_db_path,
+        run_id="run_tag_2",
+        timestamp="2026-12-20T10:05:00",
+        directive="Resting PSD",
+        status="completed",
+        is_approved=True,
+        data_path="/mnt/data/b.fif",
+        study_tag="rest-cohort",
+    )
+
+    assert [r["run_id"] for r in search_runs(temp_db_path, study_tag="PILOT-N20")] == ["run_tag_1"]
+    assert [r["run_id"] for r in search_runs(temp_db_path, q="rest-cohort")] == ["run_tag_2"]
+    assert update_run_study_tag(temp_db_path, "run_tag_2", "pilot-n20") is True
+    assert len(search_runs(temp_db_path, study_tag="pilot-n20")) == 2
+

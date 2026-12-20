@@ -20,6 +20,7 @@ export interface RunStateResponse {
   summary?: string | null;
   timestamp?: string | null;
   is_template?: boolean;
+  study_tag?: string | null;
   reference_run_id?: string | null;
   reference_run_ids?: string[];
   reference_run_name?: string | null;
@@ -101,6 +102,7 @@ export interface ListRunsParams {
   status?: string;
   approved_only?: boolean;
   templates_only?: boolean;
+  study_tag?: string;
 }
 
 /** List or search past completed and active runs. */
@@ -110,6 +112,7 @@ export async function listRuns(params?: ListRunsParams): Promise<RunSummary[]> {
   if (params?.status) qs.set("status", params.status);
   if (params?.approved_only) qs.set("approved_only", "true");
   if (params?.templates_only) qs.set("templates_only", "true");
+  if (params?.study_tag?.trim()) qs.set("study_tag", params.study_tag.trim());
   const suffix = qs.toString() ? `?${qs.toString()}` : "";
   const data = await fetchJson<{ runs: RunSummary[] }>(`/api/runs${suffix}`);
   return data.runs;
@@ -180,11 +183,16 @@ export async function deleteRun(
   });
 }
 
-/** Rename and/or update template status for an existing run. */
+/** Rename, tag, and/or update template status for an existing run. */
 export async function updateRunMetadata(
   runId: string,
-  payload: { name?: string | null; is_template?: boolean }
-): Promise<{ run_id: string; name: string | null; is_template: boolean }> {
+  payload: { name?: string | null; is_template?: boolean; study_tag?: string | null }
+): Promise<{
+  run_id: string;
+  name: string | null;
+  is_template: boolean;
+  study_tag: string | null;
+}> {
   return fetchJson(`/api/runs/${encodeURIComponent(runId)}`, {
     method: "PATCH",
     body: JSON.stringify(payload),

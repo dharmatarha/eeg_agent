@@ -149,6 +149,7 @@ export function DataIntakeForm() {
 
   const [selectedPath, setSelectedPath] = useState<string | null>(null);
   const [runName, setRunName] = useState("");
+  const [studyTag, setStudyTag] = useState("");
   const [directive, setDirective] = useState("");
   const [referenceRuns, setReferenceRuns] = useState<string[]>([]);
   const [reuseMode, setReuseMode] = useState<ReuseMode>("adapt_to_dataset");
@@ -176,6 +177,14 @@ export function DataIntakeForm() {
     async function load() {
       const params = new URLSearchParams(window.location.search);
       const refParam = params.get("ref");
+      const modeParam = params.get("mode");
+      if (
+        modeParam === "followup_derivatives" ||
+        modeParam === "strict_replicate" ||
+        modeParam === "adapt_to_dataset"
+      ) {
+        setReuseMode(modeParam);
+      }
       try {
         const [browseResult, runList] = await Promise.all([
           browseData(),
@@ -375,18 +384,21 @@ export function DataIntakeForm() {
   // Submit handler
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!selectedPath || !directive.trim()) return;
+    const canInheritData =
+      reuseMode === "followup_derivatives" && referenceRuns.length > 0;
+    if ((!selectedPath && !canInheritData) || !directive.trim()) return;
 
     setSubmitting(true);
     setError(null);
 
     try {
       const result = await createRun({
-        data_path: selectedPath,
+        data_path: selectedPath || "",
         directive: directive.trim(),
         reference_run_id: referenceRuns[0] || undefined,
         reference_run_ids: referenceRuns.length > 0 ? referenceRuns : undefined,
         name: runName.trim() || undefined,
+        study_tag: studyTag.trim() || undefined,
         reuse_mode: reuseMode,
       });
       router.push(`/run/${result.run_id}`);
@@ -511,23 +523,42 @@ export function DataIntakeForm() {
         </p>
       </div>
 
-      {/* --- Optional Run Name --- */}
-      <div>
-        <label
-          htmlFor="run-name"
-          className="block text-sm font-semibold text-slate-300 mb-2"
-        >
-          🏷️ Run Name{" "}
-          <span className="font-normal text-slate-500">(optional)</span>
-        </label>
-        <input
-          id="run-name"
-          type="text"
-          value={runName}
-          onChange={(e) => setRunName(e.target.value)}
-          placeholder="e.g., ds004408-sensor-bsc-v1"
-          className="w-full bg-slate-800/50 border border-white/10 rounded-lg px-4 py-2.5 text-sm text-slate-200 placeholder-slate-500 focus:ring-2 focus:ring-indigo-500/50 focus:border-indigo-500/50 outline-none"
-        />
+      {/* --- Optional Run Name & Study Tag --- */}
+      <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+        <div>
+          <label
+            htmlFor="run-name"
+            className="block text-sm font-semibold text-slate-300 mb-2"
+          >
+            🏷️ Run Name{" "}
+            <span className="font-normal text-slate-500">(optional)</span>
+          </label>
+          <input
+            id="run-name"
+            type="text"
+            value={runName}
+            onChange={(e) => setRunName(e.target.value)}
+            placeholder="e.g., ds004408-sensor-bsc-v1"
+            className="w-full bg-slate-800/50 border border-white/10 rounded-lg px-4 py-2.5 text-sm text-slate-200 placeholder-slate-500 focus:ring-2 focus:ring-indigo-500/50 focus:border-indigo-500/50 outline-none"
+          />
+        </div>
+        <div>
+          <label
+            htmlFor="study-tag"
+            className="block text-sm font-semibold text-slate-300 mb-2"
+          >
+            🗂️ Study Tag{" "}
+            <span className="font-normal text-slate-500">(optional)</span>
+          </label>
+          <input
+            id="study-tag"
+            type="text"
+            value={studyTag}
+            onChange={(e) => setStudyTag(e.target.value)}
+            placeholder="e.g., pilot-n20, oddball-erp"
+            className="w-full bg-slate-800/50 border border-white/10 rounded-lg px-4 py-2.5 text-sm text-slate-200 placeholder-slate-500 focus:ring-2 focus:ring-cyan-500/50 focus:border-cyan-500/50 outline-none"
+          />
+        </div>
       </div>
 
       {/* --- Searchable Reference Run Picker --- */}
@@ -665,6 +696,17 @@ export function DataIntakeForm() {
                   >
                     Strict replication
                   </button>
+                  <button
+                    type="button"
+                    onClick={() => setReuseMode("followup_derivatives")}
+                    className={`px-2 py-0.5 rounded text-[11px] border cursor-pointer ${
+                      reuseMode === "followup_derivatives"
+                        ? "bg-amber-500/20 text-amber-200 border-amber-500/40"
+                        : "bg-slate-800/50 text-slate-400 border-white/10"
+                    }`}
+                  >
+                    Follow-up derivatives
+                  </button>
                 </div>
 
                 <button
@@ -748,11 +790,19 @@ export function DataIntakeForm() {
       {/* --- Submit --- */}
       <button
         type="submit"
-        disabled={!selectedPath || !directive.trim() || submitting}
+        disabled={
+          (!selectedPath &&
+            !(reuseMode === "followup_derivatives" && referenceRuns.length > 0)) ||
+          !directive.trim() ||
+          submitting
+        }
         className={`
           w-full py-3 px-6 rounded-lg text-sm font-semibold transition-all duration-200
           ${
-            !selectedPath || !directive.trim() || submitting
+            (!selectedPath &&
+              !(reuseMode === "followup_derivatives" && referenceRuns.length > 0)) ||
+            !directive.trim() ||
+            submitting
               ? "bg-slate-700 text-slate-500 cursor-not-allowed"
               : "bg-gradient-to-r from-indigo-600 to-purple-600 text-white hover:from-indigo-500 hover:to-purple-500 shadow-lg shadow-indigo-500/25 hover:shadow-indigo-500/40"
           }

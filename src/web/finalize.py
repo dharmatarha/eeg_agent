@@ -1021,6 +1021,7 @@ def finalize_run(
     output_base_dir: Optional[str] = None,
     run_name: Optional[str] = None,
     use_llm_summary: Optional[bool] = None,
+    study_tag: Optional[str] = None,
 ) -> dict:
     """
     Generate all output artifacts for a completed graph run.
@@ -1134,6 +1135,7 @@ def finalize_run(
             analysis_plan=state_data.get("analysis_plan", ""),
             code_blocks=canonical_blocks,
             runtime_env=state_data.get("runtime_env"),
+            study_tag=study_tag,
         )
         notebook_path = os.path.join(output_dir, "analysis_notebook.ipynb")
         with open(notebook_path, "w", encoding="utf-8") as f_nb:
@@ -1287,6 +1289,7 @@ def finalize_run(
             "reference_run_id": reference_run_id,
             "reference_run_ids": reference_run_ids,
             "is_template": existing_template_flag,
+            "study_tag": (study_tag.strip() if isinstance(study_tag, str) and study_tag.strip() else None),
             "methodology": methodology,
             "runtime_env": runtime_env if isinstance(runtime_env, dict) and runtime_env else None,
             "timestamp": datetime.now().isoformat(),
@@ -1333,4 +1336,5 @@ def finalize_run(
         "reference_run_id": reference_run_id,
         "reference_run_ids": reference_run_ids,
         "is_approved": state_data.get("is_approved", False),
+        "study_tag": (study_tag.strip() if isinstance(study_tag, str) and study_tag.strip() else None),
     }

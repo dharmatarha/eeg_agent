@@ -17,6 +17,7 @@ services:
     volumes:
       - ${EEG_DATA_DIR:-../data}:/mnt/data:ro
       - ../output:/output
+      - ../output:/mnt/derivatives:ro
       - mne_data:/opt/mne_data
     environment:
       - KG_AUTH_TOKEN=${KG_AUTH_TOKEN:-${JUPYTER_TOKEN:-eeg_adk_sandbox_token}}

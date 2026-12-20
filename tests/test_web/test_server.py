@@ -2147,6 +2147,77 @@ def test_list_preview_download_and_block_traversal_artifacts(client):
     assert client.get(f"/api/runs/{run_id}/artifacts/missing.csv").status_code == 404
 
 
+def test_followup_derivatives_inherits_data_path_lists_derivatives_and_study_tag(client, data_dir):
+    import src.web.server as srv
+    from src.web.db import insert_run
+
+    parent_id = "run_parent_deriv"
+    parent_dir = os.path.join(srv.OUTPUT_DIR, parent_id)
+    os.makedirs(parent_dir, exist_ok=True)
+    with open(os.path.join(parent_dir, "clean_epochs-epo.fif"), "wb") as f:
+        f.write(b"fake epochs")
+    with open(os.path.join(parent_dir, "run_memory.json"), "w", encoding="utf-8") as f:
+        json.dump(
+            {
+                "thread_id": parent_id,
+                "data_path": "/mnt/data/sample.fif",
+                "user_directive": "Preprocess raw",
+                "is_approved": True,
+                "study_tag": "pilot-n20",
+            },
+            f,
+        )
+    insert_run(
+        srv.DB_PATH,
+        parent_id,
+        "2026-12-20T09:00:00",
+        "Preprocess raw",
+        "completed",
+        True,
+        "/mnt/data/sample.fif",
+        study_tag="pilot-n20",
+    )
+
+    captured = {}
+
+    async def _noop_loop(run_id: str):
+        entry = srv._get_active_run(run_id)
+        if entry:
+            captured["ref"] = entry["initial_state"].get("reference_run")
+            captured["reuse_mode"] = entry["initial_state"].get("reuse_mode")
+            captured["study_tag"] = entry.get("study_tag")
+
+    with patch("src.web.server.run_execution_loop", side_effect=_noop_loop):
+        resp = client.post(
+            "/api/runs",
+            json={
+                "data_path": "",
+                "directive": "Compute alpha power from saved epochs",
+                "reference_run_id": parent_id,
+                "reuse_mode": "followup_derivatives",
+                "study_tag": "pilot-n20",
+            },
+        )
+    assert resp.status_code == 200
+    body = resp.json()
+    assert body["data_path"] == "sample.fif"
+    assert body["container_data_path"] == "/mnt/data/sample.fif"
+    assert body["study_tag"] == "pilot-n20"
+    assert body["reuse_mode"] == "followup_derivatives"
+    assert captured["reuse_mode"] == "followup_derivatives"
+    assert f"/mnt/derivatives/{parent_id}/clean_epochs-epo.fif" in captured["ref"]["derivative_files"]
+
+    # Filter runs by study_tag
+    filtered = client.get("/api/runs?study_tag=pilot-n20")
+    assert filtered.status_code == 200
+    assert len(filtered.json()["runs"]) == 2
+
+    # Update study_tag via PATCH
+    patch_resp = client.patch(f"/api/runs/{body['run_id']}", json={"study_tag": "oddball-v2"})
+    assert patch_resp.status_code == 200
+    assert patch_resp.json()["study_tag"] == "oddball-v2"
+
+
 
 
 

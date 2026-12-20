@@ -443,7 +443,13 @@ export function EegRuntimeProvider({ children }: { children: ReactNode }) {
     setReferenceRunIds(resolvedRefIds);
     setReferenceRunName(runState.reference_run_name ?? null);
     setReferenceRunNames(runState.reference_run_names ?? {});
-    setReuseMode(runState.reuse_mode === "strict_replicate" ? "strict_replicate" : "adapt_to_dataset");
+    setReuseMode(
+      runState.reuse_mode === "strict_replicate"
+        ? "strict_replicate"
+        : runState.reuse_mode === "followup_derivatives"
+          ? "followup_derivatives"
+          : "adapt_to_dataset"
+    );
     setPlanKind(
       runState.plan_kind === "needs_clarification" ||
         runState.state?.plan_kind === "needs_clarification"

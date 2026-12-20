@@ -55,6 +55,7 @@ from src.web.db import (
     update_run_name,
     update_run_summary,
     update_run_template,
+    update_run_study_tag,
     update_run_reference_lineage,
     resolve_run_id,
     search_runs,
@@ -562,7 +563,7 @@ class RunPhase(str, Enum):
 
 class CreateRunRequest(BaseModel):
     data_path: str = Field(
-        ..., description="Path relative to the data/ directory (e.g. 'sample.fif')"
+        "", description="Path relative to the data/ directory (e.g. 'sample.fif'); optional for followup_derivatives"
     )
     directive: str = Field(
         ..., description="High-level analysis directive"
@@ -576,9 +577,12 @@ class CreateRunRequest(BaseModel):
     name: Optional[str] = Field(
         None, description="Optional human-readable name for the run"
     )
-    reuse_mode: Literal["adapt_to_dataset", "strict_replicate"] = Field(
+    reuse_mode: Literal["adapt_to_dataset", "strict_replicate", "followup_derivatives"] = Field(
         "adapt_to_dataset",
-        description="How to apply a referenced run's methodology ('adapt_to_dataset' or 'strict_replicate')",
+        description="How to apply a referenced run's methodology ('adapt_to_dataset', 'strict_replicate', or 'followup_derivatives')",
+    )
+    study_tag: Optional[str] = Field(
+        None, description="Optional study/project tag for grouping runs in history"
     )
 
 
@@ -588,6 +592,8 @@ class CreateRunResponse(BaseModel):
     container_data_path: str
     is_bids: bool
     name: Optional[str] = None
+    study_tag: Optional[str] = None
+    reuse_mode: Optional[str] = None
     reference_run_id: Optional[str] = None
     reference_run_ids: list[str] = Field(default_factory=list)
 
@@ -595,6 +601,7 @@ class CreateRunResponse(BaseModel):
 class UpdateRunRequest(BaseModel):
     name: Optional[str] = Field(None, description="New name for the run (or empty/null to clear)")
     is_template: Optional[bool] = Field(None, description="Pin/unpin this run as a reusable protocol template")
+    study_tag: Optional[str] = Field(None, description="Optional study/project tag (or empty/null to clear)")
 
 
 class HitlDecisionRequest(BaseModel):
@@ -839,9 +846,10 @@ async def list_runs(
     status: Optional[str] = Query(None, description="Optional run status filter"),
     approved_only: bool = Query(False, description="Only return critic-approved runs"),
     templates_only: bool = Query(False, description="Only return runs pinned as protocol templates"),
+    study_tag: Optional[str] = Query(None, description="Filter runs by study/project tag"),
 ):
     """List and search past completed and active runs from the SQLite database."""
-    if q is None and status is None and not approved_only and not templates_only:
+    if q is None and status is None and not approved_only and not templates_only and study_tag is None:
         runs = await asyncio.to_thread(list_runs_db, DB_PATH)
     else:
         runs = await asyncio.to_thread(
@@ -851,6 +859,7 @@ async def list_runs(
             status=status,
             approved_only=approved_only,
             templates_only=templates_only,
+            study_tag=study_tag,
         )
     return JSONResponse(content={"runs": runs})
 
@@ -1422,6 +1431,8 @@ async def run_execution_loop(run_id: str, resume_from_hitl: bool = False):
             run["directive"],
             OUTPUT_DIR,
             run.get("name"),
+            None,
+            run.get("study_tag"),
         )
         await asyncio.to_thread(prune_intermediate_checkpoints, DB_PATH, run_id)
 
@@ -1563,29 +1574,6 @@ async def create_run(req: CreateRunRequest):
                 "Wait for an active run to finish or cancel one.",
             )
 
-        # Security: resolve and ensure data_path stays strictly inside DATA_DIR
-        data_path = _resolve_safe_data_path(req.data_path)
-
-        if not os.path.exists(data_path):
-            raise HTTPException(
-                status_code=400,
-                detail=f"Path does not exist: {req.data_path}",
-            )
-
-        # Container-side path mapping (for Docker sandbox)
-        container_data_path = to_container_data_path(data_path, data_dir=_get_data_dir())
-
-        # Fast check BIDS status instantly
-        is_bids = _detect_is_bids(data_path)
-
-        # Validate optional run name uniqueness
-        clean_name = req.name.strip() if isinstance(req.name, str) and req.name.strip() else None
-        if clean_name and resolve_run_id(DB_PATH, clean_name):
-            raise HTTPException(
-                status_code=409,
-                detail=f"Run name '{clean_name}' is already in use.",
-            )
-
         # Load reference run memory if provided (supports 1..3 run IDs or run names)
         requested_refs: list[str] = []
         if isinstance(req.reference_run_id, str) and req.reference_run_id.strip():
@@ -1608,15 +1596,67 @@ async def create_run(req: CreateRunRequest):
                     status_code=400,
                     detail=f"Reference run '{raw_ref}' not found or has no run_memory.json.",
                 )
-            loaded_refs.append(mem)
             canonical_ref = (
                 mem.get("thread_id")
                 or mem.get("run_id")
                 or resolve_run_id(DB_PATH, raw_ref)
                 or raw_ref
             )
-            if isinstance(canonical_ref, str) and canonical_ref.strip() and canonical_ref.strip() not in resolved_ref_ids:
-                resolved_ref_ids.append(canonical_ref.strip())
+            canonical_ref_str = str(canonical_ref).strip()
+            if req.reuse_mode == "followup_derivatives":
+                mem = dict(mem)
+                try:
+                    ref_dir = _resolve_safe_run_dir(canonical_ref_str)
+                    deriv_items = await asyncio.to_thread(_list_local_artifacts, ref_dir)
+                except Exception:
+                    deriv_items = []
+                mem["derivative_files"] = [
+                    f"/mnt/derivatives/{canonical_ref_str}/{it['path']}"
+                    for it in deriv_items
+                    if isinstance(it, dict) and it.get("path")
+                ]
+            if canonical_ref_str and canonical_ref_str not in resolved_ref_ids:
+                resolved_ref_ids.append(canonical_ref_str)
+                loaded_refs.append(mem)
+
+        # Allow `followup_derivatives` to inherit primary reference's data_path if omitted
+        effective_data_rel = (req.data_path or "").strip()
+        if not effective_data_rel and req.reuse_mode == "followup_derivatives" and loaded_refs:
+            parent_dp = str(loaded_refs[0].get("data_path") or "").strip()
+            if parent_dp.startswith("/mnt/data/"):
+                effective_data_rel = parent_dp[len("/mnt/data/") :]
+            else:
+                effective_data_rel = parent_dp
+        if not effective_data_rel:
+            raise HTTPException(status_code=400, detail="data_path is required.")
+
+        # Security: resolve and ensure data_path stays strictly inside DATA_DIR
+        data_path = _resolve_safe_data_path(effective_data_rel)
+
+        if not os.path.exists(data_path):
+            raise HTTPException(
+                status_code=400,
+                detail=f"Path does not exist: {effective_data_rel}",
+            )
+
+        # Container-side path mapping (for Docker sandbox)
+        container_data_path = to_container_data_path(data_path, data_dir=_get_data_dir())
+
+        # Fast check BIDS status instantly
+        is_bids = _detect_is_bids(data_path)
+
+        # Validate optional run name uniqueness
+        clean_name = req.name.strip() if isinstance(req.name, str) and req.name.strip() else None
+        if clean_name and resolve_run_id(DB_PATH, clean_name):
+            raise HTTPException(
+                status_code=409,
+                detail=f"Run name '{clean_name}' is already in use.",
+            )
+        clean_study_tag = (
+            req.study_tag.strip()
+            if isinstance(req.study_tag, str) and req.study_tag.strip()
+            else None
+        )
 
         if len(loaded_refs) == 1:
             reference_run_memory: Any = loaded_refs[0]
@@ -1666,6 +1706,7 @@ async def create_run(req: CreateRunRequest):
             "reference_run_id": primary_ref_id,
             "reference_run_ids": resolved_ref_ids,
             "is_template": False,
+            "study_tag": clean_study_tag,
             "plan_kind": "plan_ready",
             "initial_state": initial_state,
             "phase": RunPhase.INGEST,
@@ -1700,6 +1741,7 @@ async def create_run(req: CreateRunRequest):
                 reference_run_id=primary_ref_id,
                 reference_run_ids=resolved_ref_ids,
                 is_template=False,
+                study_tag=clean_study_tag,
             )
 
             # Spawn background task
@@ -1713,10 +1755,12 @@ async def create_run(req: CreateRunRequest):
 
         return CreateRunResponse(
             run_id=thread_id,
-            data_path=req.data_path,
+            data_path=effective_data_rel,
             container_data_path=container_data_path,
             is_bids=is_bids,
             name=clean_name,
+            study_tag=clean_study_tag,
+            reuse_mode=req.reuse_mode,
             reference_run_id=primary_ref_id,
             reference_run_ids=resolved_ref_ids,
         )
@@ -1733,8 +1777,8 @@ async def rename_run(run_id: str, req: UpdateRunRequest):
         raise HTTPException(status_code=404, detail=f"Run '{run_id}' not found.")
 
     fields_set = req.model_fields_set
-    if "name" not in fields_set and "is_template" not in fields_set:
-        raise HTTPException(status_code=400, detail="Provide 'name' and/or 'is_template' to update.")
+    if "name" not in fields_set and "is_template" not in fields_set and "study_tag" not in fields_set:
+        raise HTTPException(status_code=400, detail="Provide 'name', 'is_template', and/or 'study_tag' to update.")
 
     final_name = (run_record or {}).get("name") if run_record else (active_entry.get("name") if active_entry else None)
     final_is_template = bool(
@@ -1742,6 +1786,7 @@ async def rename_run(run_id: str, req: UpdateRunRequest):
         if run_record
         else (active_entry.get("is_template") if active_entry else False)
     )
+    final_study_tag = (run_record or {}).get("study_tag") if run_record else (active_entry.get("study_tag") if active_entry else None)
     mem_updates: dict[str, Any] = {}
 
     if "name" in fields_set:
@@ -1767,9 +1812,26 @@ async def rename_run(run_id: str, req: UpdateRunRequest):
         if active_entry is not None:
             active_entry["is_template"] = template_flag
 
+    if "study_tag" in fields_set:
+        clean_tag = req.study_tag.strip() if isinstance(req.study_tag, str) and req.study_tag.strip() else None
+        updated_tag = await asyncio.to_thread(update_run_study_tag, DB_PATH, resolved_id, clean_tag)
+        if not updated_tag and not is_active:
+            raise HTTPException(status_code=404, detail=f"Run '{run_id}' not found.")
+        final_study_tag = clean_tag
+        mem_updates["study_tag"] = clean_tag
+        if active_entry is not None:
+            active_entry["study_tag"] = clean_tag
+
     if mem_updates:
         await asyncio.to_thread(_update_run_memory_fields, resolved_id, mem_updates)
-    return JSONResponse(content={"run_id": resolved_id, "name": final_name, "is_template": final_is_template})
+    return JSONResponse(
+        content={
+            "run_id": resolved_id,
+            "name": final_name,
+            "is_template": final_is_template,
+            "study_tag": final_study_tag,
+        }
+    )
 
 
 def _load_fallback_plots_from_memory(resolved_id: str, run_dir: str, memory: dict) -> list[str]:
@@ -1921,6 +1983,7 @@ def _hydrate_non_active_run_state(resolved_id: str, run_dir: str) -> Optional[di
             "timestamp": (run_record or {}).get("timestamp") or memory.get("timestamp"),
             "summary": run_summary,
             "is_template": is_template,
+            "study_tag": (run_record or {}).get("study_tag") or memory.get("study_tag"),
             "reference_run_id": ref_id,
             "reference_run_ids": ref_ids,
             "reference_run_name": ref_names.get(ref_id) if ref_id else None,
@@ -2054,6 +2117,7 @@ async def get_run_state(run_id: str):
             "timestamp": active_entry.get("timestamp"),
             "summary": active_entry.get("summary"),
             "is_template": bool(active_entry.get("is_template", False)),
+            "study_tag": active_entry.get("study_tag"),
             "reference_run_id": ref_id,
             "reference_run_ids": ref_ids,
             "reference_run_name": ref_names.get(ref_id) if ref_id else None,
@@ -2136,6 +2200,7 @@ def _read_run_memory_preview_sync(resolved_id: str, run_dir: str) -> Optional[di
         "status": (run_record or {}).get("status") or "completed",
         "is_approved": is_approved,
         "is_template": is_template,
+        "study_tag": (run_record or {}).get("study_tag") or memory.get("study_tag"),
         "summary": (run_record or {}).get("summary") or memory.get("summary"),
         "directive": directive_text,
         "user_directive": directive_text,

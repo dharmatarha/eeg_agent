@@ -17,6 +17,7 @@ import {
   Pin,
   FolderOpen,
   Download,
+  Zap,
 } from "lucide-react";
 import {
   getArtifactDownloadUrl,
@@ -230,7 +231,11 @@ export function RunSummaryCard({
                   })}
                 </div>
                 <span className="text-[10px] font-mono uppercase tracking-wider px-2 py-0.5 rounded bg-indigo-500/20 text-indigo-200 border border-indigo-500/30">
-                  {reuseMode === "strict_replicate" ? "Strict Replication" : "Adapted"}
+                  {reuseMode === "strict_replicate"
+                    ? "Strict Replication"
+                    : reuseMode === "followup_derivatives"
+                      ? "Follow-Up Derivatives"
+                      : "Adapted"}
                 </span>
               </div>
             );
@@ -303,13 +308,22 @@ export function RunSummaryCard({
               </>
             )}
             {phase === "completed" && (
-              <Link
-                href={`/?ref=${encodeURIComponent(runId)}`}
-                className="ml-auto flex items-center gap-1.5 px-3.5 py-2 rounded-lg text-xs font-medium bg-indigo-500/15 text-indigo-300 border border-indigo-500/25 hover:bg-indigo-500/25 transition-colors"
-              >
-                <GitBranch className="w-3.5 h-3.5" />
-                Use as Reference Run
-              </Link>
+              <div className="ml-auto flex flex-wrap items-center gap-2">
+                <Link
+                  href={`/?ref=${encodeURIComponent(runId)}&mode=followup_derivatives`}
+                  className="flex items-center gap-1.5 px-3.5 py-2 rounded-lg text-xs font-medium bg-amber-500/15 text-amber-200 border border-amber-500/30 hover:bg-amber-500/25 transition-colors"
+                >
+                  <Zap className="w-3.5 h-3.5" />
+                  Follow-Up / Refine
+                </Link>
+                <Link
+                  href={`/?ref=${encodeURIComponent(runId)}`}
+                  className="flex items-center gap-1.5 px-3.5 py-2 rounded-lg text-xs font-medium bg-indigo-500/15 text-indigo-300 border border-indigo-500/25 hover:bg-indigo-500/25 transition-colors"
+                >
+                  <GitBranch className="w-3.5 h-3.5" />
+                  Use as Reference Run
+                </Link>
+              </div>
             )}
           </div>
         </div>

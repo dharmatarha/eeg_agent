@@ -108,6 +108,7 @@ def _row_to_run_dict(row: tuple) -> Dict[str, Any]:
     reference_run_id = row[9] if len(row) > 9 else None
     raw_ref_ids = row[10] if len(row) > 10 else None
     is_template_val = row[11] if len(row) > 11 else 0
+    study_tag = row[12] if len(row) > 12 else None
 
     return {
         "run_id": row[0],
@@ -122,12 +123,13 @@ def _row_to_run_dict(row: tuple) -> Dict[str, Any]:
         "reference_run_id": reference_run_id,
         "reference_run_ids": _parse_reference_ids(raw_ref_ids, reference_run_id),
         "is_template": bool(is_template_val) if is_template_val is not None else False,
+        "study_tag": study_tag,
     }
 
 
 _RUN_SELECT_COLS = (
     "run_id, timestamp, directive, status, is_approved, data_path, name, summary, "
-    "failure_reason, reference_run_id, reference_run_ids, is_template"
+    "failure_reason, reference_run_id, reference_run_ids, is_template, study_tag"
 )
 
 
@@ -155,7 +157,8 @@ def init_db(db_path: str) -> None:
                 failure_reason TEXT,
                 reference_run_id TEXT,
                 reference_run_ids TEXT,
-                is_template INTEGER NOT NULL DEFAULT 0
+                is_template INTEGER NOT NULL DEFAULT 0,
+                study_tag TEXT
             )
         """)
         existing_cols = {
@@ -168,6 +171,7 @@ def init_db(db_path: str) -> None:
             ("reference_run_id", "TEXT"),
             ("reference_run_ids", "TEXT"),
             ("is_template", "INTEGER NOT NULL DEFAULT 0"),
+            ("study_tag", "TEXT"),
         ):
             if col not in existing_cols:
                 conn.execute(f"ALTER TABLE runs_index ADD COLUMN {col} {ddl}")
@@ -176,6 +180,13 @@ def init_db(db_path: str) -> None:
             CREATE UNIQUE INDEX IF NOT EXISTS idx_runs_name_unique
             ON runs_index(lower(name))
             WHERE name IS NOT NULL AND name != ''
+            """
+        )
+        conn.execute(
+            """
+            CREATE INDEX IF NOT EXISTS idx_runs_index_study_tag
+            ON runs_index(lower(study_tag))
+            WHERE study_tag IS NOT NULL AND study_tag != ''
             """
         )
         logger.info("Database schema initialized at %s", db_path)
@@ -194,12 +205,14 @@ def insert_run(
     reference_run_id: Optional[str] = None,
     reference_run_ids: Optional[List[str]] = None,
     is_template: bool = False,
+    study_tag: Optional[str] = None,
 ) -> None:
     """Insert a new run record into the database."""
     approved_val = None
     if is_approved is not None:
         approved_val = 1 if is_approved else 0
     clean_name = _normalize_name(name)
+    clean_tag = _normalize_name(study_tag)
     primary_ref, _, ref_ids_json = _normalize_reference_ids(reference_run_id, reference_run_ids)
     template_val = 1 if is_template else 0
         
@@ -207,8 +220,8 @@ def insert_run(
         conn.execute(
             """
             INSERT OR REPLACE INTO runs_index 
-            (run_id, timestamp, directive, status, is_approved, data_path, name, summary, failure_reason, reference_run_id, reference_run_ids, is_template)
-            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+            (run_id, timestamp, directive, status, is_approved, data_path, name, summary, failure_reason, reference_run_id, reference_run_ids, is_template, study_tag)
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
             """,
             (
                 run_id,
@@ -223,6 +236,7 @@ def insert_run(
                 primary_ref,
                 ref_ids_json,
                 template_val,
+                clean_tag,
             ),
         )
         logger.info("Inserted/updated run %s into index with status: %s", run_id, status)
@@ -310,6 +324,17 @@ def update_run_template(db_path: str, run_id: str, is_template: bool) -> bool:
         return (cursor.rowcount or 0) > 0
 
 
+def update_run_study_tag(db_path: str, run_id: str, study_tag: Optional[str]) -> bool:
+    """Update a run's optional study/project tag."""
+    clean_tag = _normalize_name(study_tag)
+    with _db_connection(db_path) as conn:
+        cursor = conn.execute(
+            "UPDATE runs_index SET study_tag = ? WHERE run_id = ?",
+            (clean_tag, run_id),
+        )
+        return (cursor.rowcount or 0) > 0
+
+
 def update_run_reference_lineage(
     db_path: str,
     run_id: str,
@@ -332,8 +357,9 @@ def search_runs(
     status: Optional[str] = None,
     approved_only: bool = False,
     templates_only: bool = False,
+    study_tag: Optional[str] = None,
 ) -> List[Dict[str, Any]]:
-    """Query runs_index with optional multi-token search and status/approval/template filters."""
+    """Query runs_index with optional multi-token search and status/approval/template/tag filters."""
     clauses: List[str] = []
     params: List[Any] = []
 
@@ -346,10 +372,11 @@ def search_runs(
                 "lower(COALESCE(name, '')) LIKE ? OR "
                 "lower(directive) LIKE ? OR "
                 "lower(COALESCE(summary, '')) LIKE ? OR "
-                "lower(data_path) LIKE ?"
+                "lower(data_path) LIKE ? OR "
+                "lower(COALESCE(study_tag, '')) LIKE ?"
                 ")"
             )
-            params.extend([like_val] * 5)
+            params.extend([like_val] * 6)
 
     if status and status.strip():
         clauses.append("status = ?")
@@ -360,6 +387,10 @@ def search_runs(
 
     if templates_only:
         clauses.append("is_template = 1")
+
+    if study_tag and study_tag.strip():
+        clauses.append("lower(COALESCE(study_tag, '')) = lower(?)")
+        params.append(study_tag.strip())
 
     sql = f"SELECT {_RUN_SELECT_COLS} FROM runs_index"
     if clauses:
@@ -586,6 +617,7 @@ def sync_past_runs(db_path: str, output_dir: str) -> None:
                     reference_run_id=mem.get("reference_run_id"),
                     reference_run_ids=mem.get("reference_run_ids"),
                     is_template=bool(mem.get("is_template", False)),
+                    study_tag=mem.get("study_tag"),
                 )
                 indexed_runs.add(run_id)
                 sync_count += 1
