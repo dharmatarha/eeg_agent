@@ -93,7 +93,8 @@ def test_critic_caps_attached_images(mock_get_llm):
     human_content = mock_llm.invoke.call_args[0][0][1].content
     image_items = [c for c in human_content if c.get("type") == "image_url"]
     assert len(image_items) == 2
-    assert "3 earlier plot(s) were omitted" in human_content[0]["text"]
+    assert "3 intermediate plot(s) were omitted" in human_content[0]["text"]
+    assert "stratified plots" in human_content[0]["text"]
 
 
 @patch("src.agents.critic.get_llm")

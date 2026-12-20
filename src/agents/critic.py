@@ -8,6 +8,7 @@ from langchain_core.messages import HumanMessage, SystemMessage
 from src import config
 from src.agents.llm_factory import get_llm
 from src.tools.reference_run_reader import format_reference_run_for_prompt
+from src.utils.eeg_linter import format_linter_findings_for_prompt, lint_eeg_pipeline
 from src.utils.llm_output import normalize_llm_text
 from src.utils.sandbox_env import get_allowed_library_summary, get_sandbox_limits
 
@@ -16,6 +17,45 @@ logger = logging.getLogger("eeg_agent.critic")
 MAX_CRITIC_PLAN_CHARS = 16000
 MAX_CRITIC_CODE_CHARS = 30000
 MAX_CRITIC_LOGS_CHARS = 24000
+
+
+def _select_stratified_plots(plots: list[str], max_images: int) -> list[tuple[int, str]]:
+    """
+    Select up to `max_images` plots stratified across the pipeline:
+    first 2 diagnostic plots + evenly spaced middle plots + final summary plots.
+
+    Returns 1-based `(original_index, plot_item)` tuples in chronological order.
+    """
+    total = len(plots)
+    if total == 0:
+        return []
+    if max_images <= 0 or total <= max_images:
+        return [(i + 1, p) for i, p in enumerate(plots)]
+
+    selected_indices: set[int] = set()
+    head_count = min(2, max_images)
+    for i in range(head_count):
+        selected_indices.add(i)
+
+    remaining = max_images - len(selected_indices)
+    tail_count = min(2, remaining)
+    for i in range(total - tail_count, total):
+        if i >= 0:
+            selected_indices.add(i)
+
+    remaining = max_images - len(selected_indices)
+    if remaining > 0:
+        mid_pool = [i for i in range(total) if i not in selected_indices]
+        if mid_pool:
+            if remaining >= len(mid_pool):
+                selected_indices.update(mid_pool)
+            else:
+                step = (len(mid_pool) - 1) / max(1, remaining - 1) if remaining > 1 else 0
+                for k in range(remaining):
+                    pos = int(round(k * step)) if remaining > 1 else len(mid_pool) // 2
+                    selected_indices.add(mid_pool[min(pos, len(mid_pool) - 1)])
+
+    return [(idx + 1, plots[idx]) for idx in sorted(selected_indices)]
 
 
 def _truncate_head_tail(text: str, max_chars: int, label: str) -> str:
@@ -110,6 +150,9 @@ CRITICAL CHECKS:
    - Look for persistent ocular (eye-blinks), cardiac, or muscle artifacts, and bad channels that should have been removed or mitigated (e.g., using ICA or SSP). Compare your findings to the user's request and the planned analysis steps.
 5. **Reference Consistency Check (optional):**
    - If a REFERENCE RUN MEMORY is provided, compare the executed code and parameters against the reference run's `methodology` and the plan's `Reference Methodology Reuse & Adaptation` table. Flag and reject unexplained methodological drift (such as altered filter bounds, reference schemes, frequency bands, or connectivity metrics when `Verbatim` parity was planned or `strict_replicate` is active), while verifying that any approved dataset adaptations are sound.
+6. **Reproducibility & Automated Linter Review:**
+   - Verify deterministic seeds (`random_state=42`) on stochastic steps and that preprocessing/epoching pipelines save `{output_path}/qc_summary.csv`.
+   - Address every finding listed under `Automated EEG Static Linter Checks` (reject any `ERROR`-severity finding such as MVPA pipeline leakage).
 
 VERDICT RULES:
 - If any critical checks fail, or if artifacts/errors persist in the logs or plots, you MUST start your response with the word 'REJECT' followed by detailed, actionable feedback.
@@ -164,6 +207,11 @@ VERDICT RULES:
         bounded_logs = _truncate_head_tail(logs_str, MAX_CRITIC_LOGS_CHARS, "execution logs")
         context_parts.append(f"Execution Logs:\n{bounded_logs}")
 
+        linter_findings = lint_eeg_pipeline(executed_code_blocks, logs)
+        context_parts.append(
+            f"## Automated EEG Static Linter Checks\n{format_linter_findings_for_prompt(linter_findings)}"
+        )
+
         prompt_content = "\n\n".join(context_parts)
         prompt_content += "\n\nPlease review the above context alongside the attached plots and provide your assessment."
 
@@ -171,21 +219,26 @@ VERDICT RULES:
         max_bytes = int(config.get_val("critic.max_image_bytes") or 1_500_000)
         max_dim = int(config.get_val("critic.max_image_dim") or 1600)
 
-        selected_plots = list(plots)
-        if max_images > 0 and len(selected_plots) > max_images:
-            omitted = len(selected_plots) - max_images
-            selected_plots = selected_plots[-max_images:]
+        total_plots = len(plots)
+        sampled_plots = _select_stratified_plots(list(plots), max_images)
+        if max_images > 0 and total_plots > max_images:
+            omitted = total_plots - len(sampled_plots)
+            shown_label = ", ".join(str(idx) for idx, _ in sampled_plots)
             prompt_content += (
-                f"\n\nNote: {omitted} earlier plot(s) were omitted to respect the "
-                f"multimodal image cap ({max_images}); reviewing the {max_images} most recent plot(s)."
+                f"\n\nNote: {omitted} intermediate plot(s) were omitted to respect the "
+                f"multimodal image cap ({max_images}); reviewing stratified plots [{shown_label}] of {total_plots}."
             )
 
         content = [{"type": "text", "text": prompt_content}]
         
-        # Validate and attach base64 images
-        for img_b64 in selected_plots:
+        # Validate and attach base64 images with explicit stage labels
+        for orig_idx, img_b64 in sampled_plots:
             prepared = _prepare_critic_image(img_b64, max_bytes=max_bytes, max_dim=max_dim)
             if prepared:
+                content.append({
+                    "type": "text",
+                    "text": f"Plot {orig_idx} of {total_plots}:",
+                })
                 content.append({
                     "type": "image_url",
                     "image_url": {"url": f"data:image/png;base64,{prepared}"}

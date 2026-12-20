@@ -37,11 +37,16 @@ export function CriticVerdict({ approved, feedback }: CriticVerdictProps) {
         <span className="text-2xl">{approved ? "✅" : "❌"}</span>
         <div>
           <h3
+            title={
+              approved
+                ? "Automated VLM & static EEG linter verification — always review methods, code, and outputs before publication."
+                : "Automated QA flagged issues requiring revision or researcher review."
+            }
             className={`text-sm font-bold ${
               approved ? "text-emerald-400" : "text-red-400"
             }`}
           >
-            Critic Verdict: {approved ? "APPROVED" : "REJECTED"}
+            {approved ? "Automated QA Passed" : "Automated QA: Revision Needed"}
           </h3>
           <p className="text-xs text-slate-400">
             Quality assurance & methodology review

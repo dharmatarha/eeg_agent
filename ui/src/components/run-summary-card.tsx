@@ -110,13 +110,18 @@ export function RunSummaryCard({
               </h2>
               {phase === "completed" ? (
                 <span
+                  title={
+                    isApproved
+                      ? "Automated VLM & static EEG linter verification — always review methods, code, and outputs before publication."
+                      : "Automated QA flagged issues that warrant researcher review."
+                  }
                   className={`text-[11px] font-medium px-2 py-0.5 rounded-full border ${
                     isApproved
                       ? "bg-emerald-500/15 text-emerald-300 border-emerald-500/30"
                       : "bg-amber-500/15 text-amber-300 border-amber-500/30"
                   }`}
                 >
-                  {isApproved ? "QA Approved" : "Completed (Needs Review)"}
+                  {isApproved ? "Automated QA Passed" : "Completed (Needs Review)"}
                 </span>
               ) : (
                 <span className="text-[11px] font-medium px-2 py-0.5 rounded-full border bg-red-500/15 text-red-300 border-red-500/30">

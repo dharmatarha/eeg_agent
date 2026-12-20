@@ -597,7 +597,7 @@ export function DataIntakeForm() {
                   </span>
                   {refPreview?.is_approved && (
                     <span className="text-[10px] px-1.5 py-0.5 rounded bg-emerald-500/15 text-emerald-300 border border-emerald-500/30">
-                      ✅ QA Approved
+                      ✅ Automated QA Passed
                     </span>
                   )}
                 </div>
